@@ -1,15 +1,31 @@
 /* Keeps Mitra working without a connection, apart from the corrections. */
 const CACHE = "mitra-v1";
 const SHELL = [
-  "./", "./index.html", "./app.js", "./manifest.webmanifest",
-  "./icons/192.png", "./icons/512.png",
-  "./img/a_neutral.webp", "./img/a_happy.webp", "./img/a_laughing.webp",
-  "./img/a_listening.webp", "./img/a_question.webp", "./img/a_sad.webp",
-  "./img/a_surprised.webp", "./img/a_thinking.webp", "./img/a_angry.webp",
-  "./img/a_blink.webp",
-  "./img/rest.webp", "./img/smile.webp", "./img/small.webp", "./img/teeth.webp",
-  "./img/mid.webp", "./img/wide.webp", "./img/round.webp", "./img/pucker.webp",
-  "./img/blink.webp"
+  "./",
+  "./index.html",
+  "./app.js",
+  "./manifest.webmanifest",
+  "./icon-192.png",
+  "./icon-512.png",
+  "./a_angry.webp",
+  "./a_blink.webp",
+  "./a_happy.webp",
+  "./a_laughing.webp",
+  "./a_listening.webp",
+  "./a_neutral.webp",
+  "./a_question.webp",
+  "./a_sad.webp",
+  "./a_surprised.webp",
+  "./a_thinking.webp",
+  "./blink.webp",
+  "./mid.webp",
+  "./pucker.webp",
+  "./rest.webp",
+  "./round.webp",
+  "./small.webp",
+  "./smile.webp",
+  "./teeth.webp",
+  "./wide.webp"
 ];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -315,19 +315,19 @@ function today(){ return new Date().toISOString().slice(0,10); }
    Swapping them in time with the words gives real lip sync.
    ------------------------------------------------------------ */
 var P = {
-  rest:"img/rest.webp", smile:"img/smile.webp",
-  small:"img/small.webp", teeth:"img/teeth.webp",
-  mid:"img/mid.webp", wide:"img/wide.webp",
-  round:"img/round.webp", pucker:"img/pucker.webp",
-  blink:"img/blink.webp"
+  rest:"rest.webp", smile:"smile.webp",
+  small:"small.webp", teeth:"teeth.webp",
+  mid:"mid.webp", wide:"wide.webp",
+  round:"round.webp", pucker:"pucker.webp",
+  blink:"blink.webp"
 };
 var A = {
-  neutral:"img/a_neutral.webp", happy:"img/a_happy.webp",
-  laughing:"img/a_laughing.webp", listening:"img/a_listening.webp",
-  question:"img/a_question.webp", sad:"img/a_sad.webp",
-  surprised:"img/a_surprised.webp", thinking:"img/a_thinking.webp",
-  angry:"img/a_angry.webp",
-  blink:"img/a_blink.webp"
+  neutral:"a_neutral.webp", happy:"a_happy.webp",
+  laughing:"a_laughing.webp", listening:"a_listening.webp",
+  question:"a_question.webp", sad:"a_sad.webp",
+  surprised:"a_surprised.webp", thinking:"a_thinking.webp",
+  angry:"a_angry.webp",
+  blink:"a_blink.webp"
 };
 
 /* Two coaches. The photo set has a mouth shape for every sound, so it lip-syncs

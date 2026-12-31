@@ -1,79 +1,44 @@
-Putting Mitra on GitHub Pages
-=============================
+Mitra — flat version (no folders)
+=================================
+Every file sits at the top level. Nothing to create, nothing to nest.
+Upload all of these into the root of your repository.
 
-IF YOU ALREADY UPLOADED IT — try this first
--------------------------------------------
-If you uploaded the "pwa" folder, your app is probably live already, just
-one level deeper than you looked. Add the folder name to the address:
+WHAT TO DO
+----------
+1. Unzip this download.
+2. Repo page -> "Add file" -> "Upload files"
+3. Open the unzipped folder, select ALL the files inside, drag them in.
+4. "Commit changes". Files with the same name are replaced automatically.
+5. Settings -> Pages. If it is already on, nothing to change.
+   Wait a minute, then open your link.
 
-    https://YOURNAME.github.io/YOURREPO/pwa/
+AFTER UPDATING, THE PHONE MAY STILL SHOW THE OLD VERSION
+--------------------------------------------------------
+The app saves a copy on the phone so it works offline, so it can keep
+showing yesterday's files. Clear it:
+  Chrome (Android): open the site -> tap the (i) left of the address ->
+  Cookies and site data -> "Delete site data" -> reload.
+  If you added it to your home screen, remove the icon and add it again.
 
-If that opens Mitra, it works — only the address was wrong.
-Use the steps below to move it to the top so the short address works too.
+FILE LIST (25 files)
+--------------------
+index.html                the app
+app.js                    everything it does
+sw.js                     lets it work offline
+manifest.webmanifest      lets it install to the home screen
+icon-192.png              home screen icon
+icon-512.png              home screen icon
+a_*.webp                  the drawn coach: neutral, happy, laughing,
+                          listening, question, sad, surprised, thinking,
+                          angry, blink
+rest/smile/small/teeth/mid/wide/round/pucker/blink .webp
+                          the photo coach's mouth shapes
 
+If you delete any a_*.webp the drawn coach breaks. If you delete the
+others, the photo coach in Settings breaks.
 
-FROM SCRATCH (10 minutes)
--------------------------
-1. Create the repository
-   - github.com -> sign in -> "+" (top right) -> "New repository"
-   - Name it:  mitra
-   - Choose PUBLIC. (Pages needs a paid plan on a private repo.)
-   - Tick "Add a README file"
-   - Click "Create repository"
-
-2. Upload the files  -- THIS IS THE STEP THAT USUALLY GOES WRONG
-   - On the repository page: "Add file" -> "Upload files"
-   - Unzip this download first, then open the unzipped folder and select
-     EVERYTHING INSIDE IT: index.html, app.js, sw.js,
-     manifest.webmanifest, README.md, and the img and icons folders.
-   - Drag those into the box. Do NOT drag the folder itself, and do NOT
-     upload the .zip file. GitHub does not unzip anything for you.
-   - After uploading, the file list on the repo page must show
-     index.html at the top. If you instead see a single folder, open it,
-     and repeat using the files inside.
-   - Click "Commit changes".
-
-3. Switch Pages on
-   - "Settings" (repo menu, far right) -> "Pages" (left sidebar)
-   - Source: "Deploy from a branch"
-   - Branch: main      Folder: / (root)      -> "Save"
-
-4. Wait, then open it
-   - Give it 1 to 3 minutes. The Pages settings page then shows:
-       "Your site is live at https://YOURNAME.github.io/mitra/"
-   - Open that link. The address must end with a slash.
-
-
-IF THE PAGE IS BLANK OR SHOWS 404
----------------------------------
-- 404: index.html is not at the top of the repo. Go to the repo page and
-  look. If index.html sits inside a folder, redo step 2 with the files
-  from inside that folder.
-- You see your README text instead of the app: same cause.
-- Blank white page: wait another two minutes, then reload with Ctrl+F5.
-- Still the old version after an update: the app saves itself for offline
-  use. On the phone, Chrome menu -> the (i) beside the address ->
-  Cookies and site data -> Delete, then reload.
-- Check the deploy actually ran: repo -> "Actions" tab. A green tick
-  means published; a red cross tells you what failed.
-
-
-ON YOUR PHONE
--------------
-- Open the https link in Chrome (Android) or Safari (iPhone)
-- Menu -> "Add to Home screen"
-- Settings (gear) -> "Who corrects you" -> Google (free key)
-    aistudio.google.com -> sign in -> "Get API key". No card needed.
-    Paste it, press "Test it".
-- Tap the microphone and choose Allow the first time.
-
-iPhone: Mitra speaks, but iPhones cannot turn speech into text in any
-browser. Use the Chat tab there; use Android or a computer for speaking.
-
-
-UPDATING IT LATER
------------------
-Repo page -> "Add file" -> "Upload files" -> drag the changed files ->
-"Commit changes". The site updates in a minute or two. Then clear the
-site data on your phone as described above, or you will keep seeing the
-saved copy.
+STILL BLANK OR NO FACE?
+-----------------------
+Open your site on a computer, press F12, click "Console" and "Network".
+Red lines there name the exact file that is missing. Send me that name
+and I will tell you what to do.
