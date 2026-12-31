@@ -315,19 +315,19 @@ function today(){ return new Date().toISOString().slice(0,10); }
    Swapping them in time with the words gives real lip sync.
    ------------------------------------------------------------ */
 var P = {
-  rest:"img/rest.webp", smile:"img/smile.webp",
-  small:"img/small.webp", teeth:"img/teeth.webp",
-  mid:"img/mid.webp", wide:"img/wide.webp",
-  round:"img/round.webp", pucker:"img/pucker.webp",
-  blink:"img/blink.webp"
+  rest:"rest.webp", smile:"smile.webp",
+  small:"small.webp", teeth:"teeth.webp",
+  mid:"mid.webp", wide:"wide.webp",
+  round:"round.webp", pucker:"pucker.webp",
+  blink:"blink.webp"
 };
 var A = {
-  neutral:"img/a_neutral.webp", happy:"img/a_happy.webp",
-  laughing:"img/a_laughing.webp", listening:"img/a_listening.webp",
-  question:"img/a_question.webp", sad:"img/a_sad.webp",
-  surprised:"img/a_surprised.webp", thinking:"img/a_thinking.webp",
-  angry:"img/a_angry.webp",
-  blink:"img/a_blink.webp"
+  neutral:"a_neutral.webp", happy:"a_happy.webp",
+  laughing:"a_laughing.webp", listening:"a_listening.webp",
+  question:"a_question.webp", sad:"a_sad.webp",
+  surprised:"a_surprised.webp", thinking:"a_thinking.webp",
+  angry:"a_angry.webp",
+  blink:"a_blink.webp"
 };
 
 /* Two coaches. The photo set has a mouth shape for every sound, so it lip-syncs
@@ -555,6 +555,12 @@ function setWave(s){
 function micFacts(){
   var f = {engine: usingOwnEars ? "browser" : "platform", embedded: null, allowed: null, perm: "unknown", ios: IS_IOS};
   try{ f.embedded = window.top !== window.self; }catch(e){ f.embedded = true; }
+  f.hasEngine = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  f.iosOther = IS_IOS_NOT_SAFARI;
+  try{
+    f.standalone = !!(navigator.standalone ||
+      (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches));
+  }catch(e){ f.standalone = false; }
   try{
     if(document.featurePolicy && document.featurePolicy.allowsFeature)
       f.allowed = document.featurePolicy.allowsFeature("microphone");
@@ -568,17 +574,37 @@ function micExplain(f, code){
   if(f.perm === "denied")
     return "The microphone was refused for this page earlier, and Chrome remembers it. "
          + "In Chrome: address bar icon \u2192 Permissions \u2192 reset, then reload this page and tap the mic again.";
+  if(f.ios && f.standalone)
+    return "Home screen apps on an iPhone are often refused the microphone. Open the site in Safari itself, by its web address, rather than from the icon \u2014 the microphone usually works there.";
+  if(f.ios && (code === "not_granted" || code === "service-not-allowed"))
+    return "Safari uses the same service as Dictation. Open Settings \u2192 General \u2192 Keyboard and turn Enable Dictation on, then come back and tap the mic. Also check Settings \u2192 Apps \u2192 Safari \u2192 Microphone is Ask or Allow.";
+  if(f.iosOther)
+    return "On an iPhone or iPad only Safari can turn speech into text \u2014 Apple does not allow it in Chrome. Open this same link in Safari, then Share \u2192 Add to Home Screen. Everything else works here.";
+  if(f.perm === "prompt" || code === "dismissed")
+    return f.ios
+      ? "Tap the mic again and choose Allow. Safari asks twice \u2014 once for the microphone and once for speech recognition \u2014 so say yes to both."
+      : "Tap the mic again and choose Allow when the browser asks.";
+  if(!f.hasEngine)
+    return f.ios
+      ? "This browser has no speech recognition. On an iPhone, open the site in Safari rather than Chrome. If Safari also refuses, type on the Chat tab \u2014 Mitra still answers out loud."
+      : "This browser has no speech recognition. Open the site in Chrome.";
+  if(code === "no_speech")
+    return "I did not hear anything. Tap the mic and speak a little closer.";
   if(f.ios)
-    return "iPhone and iPad browsers cannot turn speech into text inside a page. Type on the Chat tab \u2014 Mitra still answers out loud.";
-  return "Chrome did not give this page the microphone" + (code ? " (" + code + ")" : "")
+    return "Safari would not start listening (" + (code || "unknown") + "). On the iPhone open Settings \u2192 Apps \u2192 Safari \u2192 Microphone and set it to Ask or Allow, then tap Try again.";
+  return "The browser did not give this page the microphone" + (code ? " (" + code + ")" : "")
        + ". Check no other app or tab is holding it, then tap Try again.";
 }
 function micBlocked(code){
   var f = micFacts();
   var show = function(){
-    micBar("bad", micExplain(f, code) + "  [" + f.engine + (f.allowed === false ? ", not permitted" : f.allowed === true ? ", permitted" : "") + ", " + f.perm + "]",
-      f.allowed === false || f.ios ? "Use Chat" : "Try again",
-      f.allowed === false || f.ios ? function(){ showScreen("chat"); } : function(){ micBar("", ""); startListening(); });
+    var giveUp = (f.allowed === false) || f.iosOther || (f.ios && !f.hasEngine);
+    micBar(giveUp ? "bad" : "warn",
+      micExplain(f, code) + "  [" + f.engine + (f.hasEngine ? "" : ", no engine")
+        + (f.iosOther ? ", ios non-safari" : "") + (f.standalone ? ", home-screen" : "")
+        + (f.allowed === false ? ", not permitted" : "") + ", " + f.perm + (code ? ", " + code : "") + "]",
+      giveUp ? "Use Chat" : "Try again",
+      giveUp ? function(){ showScreen("chat"); } : function(){ micBar("", ""); startListening(); });
   };
   try{
     if(navigator.permissions && navigator.permissions.query){
@@ -810,7 +836,7 @@ function scrollDown(){
    ============================================================ */
 function buildPrompt(text){
   var sc = SCENARIOS.filter(function(x){ return x.id === S.scenario; })[0] || SCENARIOS[0];
-  var history = S.turns.slice(-8).map(function(t){
+  var history = S.turns.slice(-4).map(function(t){
     return (t.role === "user" ? "Learner: " : "Teacher: ") + t.text;
   }).join("\n");
 
@@ -835,14 +861,14 @@ function buildPrompt(text){
     "IMPORTANT: this text came from speech recognition. Ignore missing punctuation, missing capital letters, and obvious mis-heard words. Only judge grammar, word choice and word order.",
     strictness,
     "",
-    "Reply with ONLY a JSON object, no other text, in exactly this shape:",
+    "Reply with ONLY this JSON, nothing else:",
     "{",
-    '  "ok": true if there are no mistakes worth correcting, else false,',
-    '  "corrected": "the learner sentence rewritten correctly, keeping their meaning and their words where possible",',
-    '  "errors": [ { "wrong": "the exact wrong words from the learner", "right": "the corrected words only", "rule": "a short grammar rule name, 1-3 words", "why": "one very simple sentence, maximum 14 words" } ],',
-    '  "natural": "a more natural way a native speaker would say it, or empty string if already natural",',
-    '  "reply": "your spoken answer as the teacher: 1 to 3 short sentences that continue the conversation naturally and ALWAYS end with a question",',
-    '  "score": a number 0-100 for how correct and natural the sentence was,',
+    '  "ok": true if nothing needs correcting,',
+    '  "corrected": "their sentence rewritten correctly, keeping their meaning",',
+    '  "errors": [ { "wrong": "their exact wrong words", "right": "the fix only", "rule": "1-3 word rule name", "why": "one simple sentence, max 14 words" } ],',
+    '  "natural": "a more natural wording, or empty string",',
+    '  "reply": "your spoken answer: 1 to 3 short sentences, always ending with a question",',
+    '  "score": 0-100,',
     '  "tip": "one short speaking tip, or empty string",',
     (S.lang !== "none"
       ? '  "local": "explain the mistakes in ' + S.lang + ', written in the ' + S.lang + ' script, 1 to 2 short sentences. Empty string if there were no mistakes."'
@@ -913,8 +939,10 @@ function handleTurn(text){
     return;
   }
 
+  logit("asking " + S.provider + "\u2026");
   sample.json(buildPrompt(text), {cache:false})
     .then(function(raw){
+      logit("answer received");
       var a = safeAnalysis(raw, text);
       cards.forEach(function(c){ fillCard(c, a); });
       recordStats(a);
@@ -930,16 +958,21 @@ function handleTurn(text){
     })
     .catch(function(err){
       var code = err && err.code ? err.code : "";
+      logit("answer FAILED", code + (err && err.message ? " \u2014 " + String(err.message).slice(0, 70) : ""));
       cards.forEach(function(c){
         c.className = "card"; c.textContent = "";
         c.appendChild(el("div","why",
           code === "no_key" ? "Add your key in Settings and I can correct this."
+          : code === "network" ? "The connection dropped three times. Move somewhere with better signal, or switch between mobile data and Wi-Fi, then say it again."
+          : code === "timeout" ? "No answer after 25 seconds. Say it again \u2014 it usually goes through on the next try."
+          : code === "no_model" ? "No model answered. Open Settings and press Test it \u2014 it will say which names were refused."
           : (code === "no_builtin" || code === "builtin_unavailable") ? "This computer cannot run the free model. Choose Google or Claude in Settings."
           : code === "builtin_failed" ? "The built-in model could not answer that. Try again."
           : code === "bad_key" ? "That API key was refused. Check it in Settings."
           : code === "rate_limited" ? "Too many requests — wait a few seconds and try again."
           : code === "bad_json" ? "I could not read that answer. Try saying it again."
-          : "Could not reach Claude. Check your connection, then try again."));
+          : ("Could not reach " + correctorName() + (code ? " (" + code + ")" : "")
+             + (err && err.message ? ": " + String(err.message).slice(0, 90) : "") + ".")));
       });
     })
     .then(function(){
@@ -954,9 +987,36 @@ function handleTurn(text){
    browser's own engines. Android Chrome has both. iPhones can speak
    but not listen, so there typing stays the way in.
    ============================================================ */
+/* A plain record of what the microphone and the engine actually did,
+   so a problem can be read rather than guessed at. */
+var BUILD = "2026-12-31 m";   /* shown in Settings so the running version is never in doubt */
+var LOG = [];
+function logit(tag, extra){
+  var t = (performance.now() / 1000).toFixed(1);
+  LOG.push(t + "s  " + tag + (extra ? "  " + extra : ""));
+  if(LOG.length > 60) LOG.shift();
+  var box = document.getElementById("logBox");
+  if(box) box.textContent = LOG.slice(-22).join("\n");
+}
+function logHead(){
+  var f = (typeof micFacts === "function") ? micFacts() : {};
+  var ua = (navigator.userAgent || "").replace(/^Mozilla\/5.0 /, "").slice(0, 70);
+  return ["build: " + BUILD,
+          "device: " + ua,
+          "engine: " + (f.engine || "?") + (f.hasEngine ? "" : " (none)") +
+            (f.standalone ? " home-screen-app" : " in-browser") +
+            (f.iosOther ? " ios-non-safari" : "") + "  permission: " + (f.perm || "?"),
+          "corrector: " + S.provider + (S.keys && S.keys[S.provider] ? " (key set)" : " (no key)"),
+          "voice: " + (tts ? "yes" : "no") + "   coach: " + S.coach,
+          "----"].join("\n");
+}
+
 var UA = navigator.userAgent || "";
 var IS_IOS = /iPad|iPhone|iPod/.test(UA) ||
              (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+/* Every browser on an iPhone uses Apple's engine, but Apple gives speech
+   recognition to Safari alone. Chrome, Edge and Firefox there are refused. */
+var IS_IOS_NOT_SAFARI = IS_IOS && /CriOS|FxiOS|EdgiOS|OPiOS|GSA/i.test(UA);
 var usingOwnEars = false, usingOwnVoice = false;
 
 function webSpeechIn(){
@@ -968,11 +1028,23 @@ function webSpeechIn(){
     start: function(){
       return new Promise(function(ok, no){
         try{
+          /* an old recogniser still alive is the usual reason a start is ignored */
+          if(rec){ try{ rec.onend = null; rec.onerror = null; rec.abort(); }catch(e){} rec = null; }
           rec = new SR();
           rec.lang = "en-US";
-          rec.continuous = true;
+          /* iPhones and iPads refuse continuous mode and stop at once.
+             One phrase per start works there, which suits turn-taking anyway. */
+          rec.continuous = !IS_IOS;
           rec.interimResults = true;
-          rec.onstart  = function(){ fire("state", {state:"listening"}); ok(); };
+          var started = false;
+          rec.onstart  = function(){ started = true; fire("state", {state:"listening"}); ok(); };
+          /* a second start on an iPhone sometimes never answers at all */
+          setTimeout(function(){
+            if(started) return;
+            try{ if(rec){ rec.onend = null; rec.onerror = null; rec.abort(); } }catch(e){}
+            rec = null;
+            no({code:"start_timeout"});
+          }, 2500);
           rec.onresult = function(e){
             var interim = "";
             for(var i = e.resultIndex; i < e.results.length; i++){
@@ -989,12 +1061,25 @@ function webSpeechIn(){
             fire("state", {state:"idle", reason:code});
             no({code:code});
           };
-          rec.onend = function(){ fire("state", {state:"idle", reason:"stopped"}); };
+          rec.onend = function(){ rec = null; fire("state", {state:"idle", reason:"stopped"}); };
           rec.start();
         }catch(err){ no({code:"failed"}); }
       });
     },
-    stop: function(){ try{ rec && rec.stop(); }catch(e){} return Promise.resolve(); },
+    /* Wait until the recogniser has really finished, so its last words
+       arrive before anyone reads them. Never wait more than 3 seconds. */
+    stop: function(){
+      return new Promise(function(done){
+        var r = rec;
+        if(!r){ done(); return; }
+        var over = false;
+        var finish = function(){ if(over) return; over = true; done(); };
+        var before = r.onend;
+        r.onend = function(){ try{ if(before) before.apply(this, arguments); }catch(e){} finish(); };
+        setTimeout(finish, 3000);
+        try{ r.stop(); }catch(e){ finish(); }
+      });
+    },
     onPartial: function(f){ h.partial.push(f); },
     onFinal:   function(f){ h.final.push(f); },
     onState:   function(f){ h.state.push(f); }
@@ -1105,7 +1190,7 @@ function setLive(text, partial){
 
 function armSilence(){
   clearTimeout(silenceTimer);
-  silenceTimer = setTimeout(function(){ finishTurn(); }, 1500);
+  silenceTimer = setTimeout(function(){ finishTurn(); }, 2400);
 }
 
 function stripWake(t){
@@ -1115,17 +1200,27 @@ function hasWake(t){
   return /\b(hey|hi|hello|ok|okay)[ ,]+(teacher|coach|speak coach|lingo)\b/i.test(t);
 }
 
-var finishing = false;
+var finishing = false, heardSomething = false, heardLogged = false, lastPartial = "";
 function finishTurn(){
   if(finishing) return;
   finishing = true;
   clearTimeout(silenceTimer);
-  var text = buffer.trim();
-  buffer = "";
-  setLive("");
+  if(listening) setStageText("Mitra", "One moment\u2026");
 
   var go = function(){
+    /* Read the words only AFTER the microphone has closed. On an iPhone,
+       Safari hands over everything you said at the very end, so reading
+       first meant reading nothing. */
+    clearTimeout(silenceTimer);
+    /* Safari sometimes shows words while you speak and never sends a final
+       version. What was on screen is what you said, so use it. */
+    var text = buffer.trim() || lastPartial.trim();
+    buffer = "";
+    lastPartial = "";
+    setLive("");
     finishing = false;
+    heardLogged = false;
+    logit("turn ends", text ? '"' + text.slice(0, 44) + '"' : "(nothing heard)");
     listening = false;
     if(!text){ setOrb("idle"); if(S.hands) tryAutoListen(); return; }
 
@@ -1148,26 +1243,39 @@ function finishTurn(){
   if(s && s.then) s.catch(function(){}).then(go); else go();
 }
 
-function startListening(){
+var startRetried = false;
+function startListening(retry){
   if(!dict || listening || busy) return;
   buffer = "";
   setLive("");
+  heardSomething = false;
+  lastPartial = "";
+  logit("mic: start requested" + (retry ? " (retry)" : ""));
+  /* her voice and the microphone share one audio channel on a phone:
+     trying to listen while she still speaks is refused */
+  if(tts && tts.stop){ try{ tts.stop(); }catch(e){} }
   var p;
-  try{ p = dict.start(); }catch(e){ return; }
+  try{ p = dict.start(); }catch(e){ p = Promise.reject({code:"failed"}); }
   listening = true;
   setOrb("listening");
   if(p && p.catch){
     p.catch(function(err){
       listening = false; setOrb("idle");
       var code = err && err.code ? err.code : "";
-      if(code === "not_granted"){
-        micBlocked(code);
-      }else if(code === "dismissed"){
+      logit("mic: refused", code);
+      if(code === "not_granted"){ micBlocked(code); autoRestartOk = false; return; }
+      if(code === "dismissed"){
         micBar("warn", "The microphone request was closed. Tap Try again and choose Allow.",
           "Try again", function(){ micBar("", ""); startListening(); });
-      }else{
-        micBlocked(code);
+        autoRestartOk = false; return;
       }
+      /* a start that is simply ignored usually works on the second try */
+      if(!retry && !startRetried){
+        startRetried = true;
+        setTimeout(function(){ startRetried = false; startListening(true); }, 400);
+        return;
+      }
+      micBlocked(code);
       autoRestartOk = false;
     });
   }
@@ -1752,6 +1860,7 @@ $("segProvider2").addEventListener("click", pickProvider);
 
 $("btnSettings").addEventListener("click", function(){
   syncProvider();
+  $("logBox").textContent = logHead() + "\n" + LOG.slice(-22).join("\n");
   $("sheet").classList.add("on");
 });
 $("keySave").addEventListener("click", function(){
@@ -1779,6 +1888,8 @@ $("keyTest").addEventListener("click", function(){
         c === "bad_key" ? "That key was refused. Check you copied all of it."
       : c === "rate_limited" ? "Too many requests \u2014 wait a moment and test again."
       : c === "no_key" ? "Paste a key first."
+      : c === "bad_request" ? "Google refused it: " + (e.message || "check the model name below.")
+      : c === "empty_answer" ? "The model answered with nothing. Try a different model name below."
       : (c === "no_builtin" || c === "builtin_unavailable") ? "This computer cannot run the free built-in model. Pick Google or Claude."
       : c === "builtin_failed" ? "The built-in model could not answer. Try again, or pick Google."
       : "Could not reach it (" + (c || "network") + ").";
@@ -1938,6 +2049,22 @@ function finishOnb(){
   if(!S.turns.length){ addCoach(hello); speak(hello); }
 }
 
+
+$("logCopy").addEventListener("click", function(){
+  var text = logHead() + "\n" + LOG.join("\n");
+  var done = function(){ $("logCopy").textContent = "Copied"; setTimeout(function(){ $("logCopy").textContent = "Copy"; }, 1600); };
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(done, function(){ showLogFallback(text); });
+  }else{ showLogFallback(text); }
+});
+$("logClear").addEventListener("click", function(){ LOG = []; $("logBox").textContent = ""; });
+function showLogFallback(text){
+  var box = $("logBox");
+  box.textContent = text;
+  var r = document.createRange(); r.selectNodeContents(box);
+  var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  $("logCopy").textContent = "Select all & copy";
+}
 $("btnCloseSheet").addEventListener("click", function(){ $("sheet").classList.remove("on"); });
 $("sheet").addEventListener("click", function(e){ if(e.target === this) this.classList.remove("on"); });
 
@@ -1945,19 +2072,24 @@ function wireDictation(d){
   try{
     d.onPartial(function(e){
       if(!e || typeof e.text !== "string") return;
+      heardSomething = true;
+      lastPartial = e.text;
+      if(!heardLogged){ heardLogged = true; logit("mic: hearing you", '"' + e.text.trim().slice(0, 30) + '"'); }
       if(micTesting){ micHeard = e.text; return; }
       setLive((buffer + " " + e.text).trim(), true);
       armSilence();
     });
     d.onFinal(function(e){
       if(!e || typeof e.text !== "string" || !e.text.trim()) return;
+      logit("mic: phrase", '"' + e.text.trim().slice(0, 44) + '"');
       if(micTesting){ micHeard = (micHeard + " " + e.text).trim(); return; }
       buffer = (buffer + " " + e.text).trim();
       setLive(buffer, false);
-      armSilence();
+      if(!finishing) armSilence();      /* already closing: just keep the words */
     });
     d.onState(function(e){
       if(!e) return;
+      logit("mic: " + e.state, e.reason || "");
       if(e.state === "listening"){
         listening = true;
         micBar("", "", "");
@@ -1965,10 +2097,14 @@ function wireDictation(d){
       }else if(e.state === "idle"){
         if(micTesting) return;
         if(listening && !busy && !finishing){
-          if(buffer.trim()) finishTurn();
+          if(buffer.trim() || lastPartial.trim()) finishTurn();
           else{
             listening = false;
             setOrb("idle");
+            if(!heardSomething){
+              micBar("warn", "I did not catch anything. Tap the mic and start speaking straight away \u2014 it stops listening if the first moment is silent.",
+                "Try again", function(){ micBar("", ""); startListening(); });
+            }
             if(S.hands) tryAutoListen();
           }
         }
@@ -2000,7 +2136,7 @@ $("btnMute").classList.add("on");
 var PROVIDERS = {
   chrome: {label:"Free, on this computer", needsKey:false, model:"",
            note:"Free and private \u2014 Chrome runs the model on this computer. No key, no bills, works offline."},
-  gemini: {label:"Google (free key)", needsKey:true, model:"gemini-flash-latest",
+  gemini: {label:"Google (free key)", needsKey:true, model:"gemini-3.5-flash-lite",
            note:"Free key from aistudio.google.com \u2014 no card needed. Works on any computer."},
   claude: {label:"Claude (paid key)", needsKey:true, model:"claude-haiku-5-5",
            note:"Best corrections. Key from console.anthropic.com. You pay per sentence."}
@@ -2014,7 +2150,11 @@ function loadKey(){
       claude: localStorage.getItem("mitra_key_claude") || ""
     };
     S.models = {
-      gemini: localStorage.getItem("mitra_model_gemini") || PROVIDERS.gemini.model,
+      gemini: (function(){
+        var saved = localStorage.getItem("mitra_model_gemini");
+        if(!saved || saved === "gemini-flash-latest") return PROVIDERS.gemini.model;  /* move off the slow default */
+        return saved;
+      })(),
       claude: localStorage.getItem("mitra_model_claude") || PROVIDERS.claude.model
     };
   }catch(e){
@@ -2077,29 +2217,117 @@ function nanoCall(prompt){
   });
 }
 
+/* A phone connection drops packets. One failed attempt is not an answer,
+   and a request that never returns must not hang for ever either. */
+function fetchJson(url, init){
+  var ctrl = null, timer = null;
+  try{
+    ctrl = new AbortController();
+    init = Object.assign({}, init, {signal: ctrl.signal});
+    timer = setTimeout(function(){ try{ ctrl.abort(); }catch(e){} }, 25000);
+  }catch(e){}
+  return fetch(url, init).then(function(r){
+    if(timer) clearTimeout(timer);
+    return r;
+  }, function(e){
+    if(timer) clearTimeout(timer);
+    var aborted = e && (e.name === "AbortError");
+    throw {code:aborted ? "timeout" : "network",
+           message:aborted ? "no answer after 25 seconds" : String((e && e.message) || e).slice(0, 120)};
+  });
+}
+
+/* Try again on a dropped connection, twice, with a short wait between. */
+function withRetry(make, tries){
+  tries = tries || 3;
+  var attempt = function(n){
+    return make().catch(function(e){
+      var c = e && e.code;
+      if((c === "network" || c === "timeout") && n < tries){
+        logit("connection failed, retrying", "(" + n + " of " + (tries - 1) + ")");
+        return new Promise(function(go){ setTimeout(go, 700 * n); }).then(function(){ return attempt(n + 1); });
+      }
+      throw e;
+    });
+  };
+  return attempt(1);
+}
+
+function correctorName(){
+  return S.provider === "gemini" ? "Google" : S.provider === "claude" ? "Claude" : "the built-in model";
+}
+
+function geminiSend(key, model, prompt, bearer){
+  var h = {"content-type":"application/json"};
+  /* Google is moving from standard keys to authorization keys. The docs show
+     x-goog-api-key; if that is refused we try the bearer form before giving up. */
+  if(bearer) h["authorization"] = "Bearer " + key; else h["x-goog-api-key"] = key;
+  return fetchJson("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
+    method:"POST", headers:h,
+    body:JSON.stringify({
+      contents:[{role:"user", parts:[{text:String(prompt)}]}],
+      generationConfig:{maxOutputTokens:700}
+    })
+  });
+}
+/* If the chosen model name is not served, work down this list and keep
+   whichever answers, so a stale default fixes itself. */
+var GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-3.6-flash",
+                     "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+
 function geminiCall(prompt, opts){
-  var key = S.keys.gemini, model = S.models.gemini || PROVIDERS.gemini.model;
+  var key = S.keys.gemini;
   if(!key) return Promise.reject({code:"no_key"});
-  return fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
-    method:"POST",
-    headers:{"content-type":"application/json", "x-goog-api-key":key},
-    body:JSON.stringify({contents:[{role:"user", parts:[{text:String(prompt)}]}]})
-  }).then(function(r){
-    if(r.status === 400 || r.status === 401 || r.status === 403) throw {code:"bad_key"};
-    if(r.status === 429) throw {code:"rate_limited"};
-    if(!r.ok) return r.text().then(function(t){ throw {code:"http_" + r.status, message:String(t).slice(0,200)}; });
+  var first = S.models.gemini || PROVIDERS.gemini.model;
+  var list = [first].concat(GEMINI_MODELS.filter(function(m){ return m !== first; }));
+  var rejected = [];
+
+  var attempt = function(i, bearer){
+    if(i >= list.length)
+      return Promise.reject({code:"no_model", message:"no model answered \u2014 tried " + rejected.join(", ")});
+    var model = list[i];
+    return withRetry(function(){ return geminiSend(key, model, prompt, bearer); }).then(function(r){
+      if((r.status === 401 || r.status === 403) && !bearer) return attempt(i, true);
+      if(r.status === 401 || r.status === 403) throw {code:"bad_key"};
+      if(r.status === 429) throw {code:"rate_limited"};
+      if(r.status === 404 || r.status === 400){
+        rejected.push(model + " (" + r.status + ")");
+        return attempt(i + 1, false);
+      }
+      if(r.ok && model !== S.models.gemini){
+        S.models.gemini = model;                       /* remember the one that works */
+        try{ localStorage.setItem("mitra_model_gemini", model); }catch(e){}
+        logit("model switched to", model);
+      }
+      return r;
+    });
+  };
+
+  return attempt(0, false).then(function(r){
+    if(!r.ok){
+      return r.text().then(function(t){
+        var msg = String(t);
+        try{
+          var e = JSON.parse(t);
+          if(e && e.error && e.error.message) msg = e.error.message;
+        }catch(err){}
+        throw {code:"http_" + r.status, message:msg.slice(0,180)};
+      });
+    }
     return r.json();
   }).then(function(j){
     var c = j && j.candidates && j.candidates[0];
     var parts = (c && c.content && c.content.parts) || [];
-    return parts.map(function(p){ return p.text || ""; }).join("");
+    var out = parts.map(function(p){ return p.text || ""; }).join("");
+    if(!out) throw {code:"empty_answer"};
+    return out;
   });
 }
 
 function claudeCall(prompt, opts){
   var key = S.keys.claude, model = S.models.claude || PROVIDERS.claude.model;
   if(!key) return Promise.reject({code:"no_key"});
-  return fetch("https://api.anthropic.com/v1/messages", {
+  return withRetry(function(){ return fetchJson("https://api.anthropic.com/v1/messages", {
     method:"POST",
     headers:{
       "content-type":"application/json",
@@ -2112,7 +2340,7 @@ function claudeCall(prompt, opts){
       max_tokens:(opts && opts.max) || 900,
       messages:[{role:"user", content:String(prompt)}]
     })
-  }).then(function(r){
+  }); }).then(function(r){
     if(r.status === 401 || r.status === 403) throw {code:"bad_key"};
     if(r.status === 429) throw {code:"rate_limited"};
     if(!r.ok) return r.text().then(function(t){ throw {code:"http_" + r.status, message:String(t).slice(0,200)}; });
