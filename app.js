@@ -989,6 +989,8 @@ function webSpeechIn(){
     start: function(){
       return new Promise(function(ok, no){
         try{
+          /* an old recogniser still alive is the usual reason a start is ignored */
+          if(rec){ try{ rec.onend = null; rec.onerror = null; rec.abort(); }catch(e){} rec = null; }
           rec = new SR();
           rec.lang = "en-US";
           /* iPhones and iPads refuse continuous mode and stop at once.
@@ -1012,7 +1014,7 @@ function webSpeechIn(){
             fire("state", {state:"idle", reason:code});
             no({code:code});
           };
-          rec.onend = function(){ fire("state", {state:"idle", reason:"stopped"}); };
+          rec.onend = function(){ rec = null; fire("state", {state:"idle", reason:"stopped"}); };
           rec.start();
         }catch(err){ no({code:"failed"}); }
       });
@@ -1128,7 +1130,7 @@ function setLive(text, partial){
 
 function armSilence(){
   clearTimeout(silenceTimer);
-  silenceTimer = setTimeout(function(){ finishTurn(); }, 1500);
+  silenceTimer = setTimeout(function(){ finishTurn(); }, 2400);
 }
 
 function stripWake(t){
@@ -1138,7 +1140,7 @@ function hasWake(t){
   return /\b(hey|hi|hello|ok|okay)[ ,]+(teacher|coach|speak coach|lingo)\b/i.test(t);
 }
 
-var finishing = false;
+var finishing = false, heardSomething = false;
 function finishTurn(){
   if(finishing) return;
   finishing = true;
@@ -1171,26 +1173,36 @@ function finishTurn(){
   if(s && s.then) s.catch(function(){}).then(go); else go();
 }
 
-function startListening(){
+var startRetried = false;
+function startListening(retry){
   if(!dict || listening || busy) return;
   buffer = "";
   setLive("");
+  heardSomething = false;
+  /* her voice and the microphone share one audio channel on a phone:
+     trying to listen while she still speaks is refused */
+  if(tts && tts.stop){ try{ tts.stop(); }catch(e){} }
   var p;
-  try{ p = dict.start(); }catch(e){ return; }
+  try{ p = dict.start(); }catch(e){ p = Promise.reject({code:"failed"}); }
   listening = true;
   setOrb("listening");
   if(p && p.catch){
     p.catch(function(err){
       listening = false; setOrb("idle");
       var code = err && err.code ? err.code : "";
-      if(code === "not_granted"){
-        micBlocked(code);
-      }else if(code === "dismissed"){
+      if(code === "not_granted"){ micBlocked(code); autoRestartOk = false; return; }
+      if(code === "dismissed"){
         micBar("warn", "The microphone request was closed. Tap Try again and choose Allow.",
           "Try again", function(){ micBar("", ""); startListening(); });
-      }else{
-        micBlocked(code);
+        autoRestartOk = false; return;
       }
+      /* a start that is simply ignored usually works on the second try */
+      if(!retry && !startRetried){
+        startRetried = true;
+        setTimeout(function(){ startRetried = false; startListening(true); }, 400);
+        return;
+      }
+      micBlocked(code);
       autoRestartOk = false;
     });
   }
@@ -1802,6 +1814,8 @@ $("keyTest").addEventListener("click", function(){
         c === "bad_key" ? "That key was refused. Check you copied all of it."
       : c === "rate_limited" ? "Too many requests \u2014 wait a moment and test again."
       : c === "no_key" ? "Paste a key first."
+      : c === "bad_request" ? "Google refused it: " + (e.message || "check the model name below.")
+      : c === "empty_answer" ? "The model answered with nothing. Try a different model name below."
       : (c === "no_builtin" || c === "builtin_unavailable") ? "This computer cannot run the free built-in model. Pick Google or Claude."
       : c === "builtin_failed" ? "The built-in model could not answer. Try again, or pick Google."
       : "Could not reach it (" + (c || "network") + ").";
@@ -1968,6 +1982,7 @@ function wireDictation(d){
   try{
     d.onPartial(function(e){
       if(!e || typeof e.text !== "string") return;
+      heardSomething = true;
       if(micTesting){ micHeard = e.text; return; }
       setLive((buffer + " " + e.text).trim(), true);
       armSilence();
@@ -1992,6 +2007,10 @@ function wireDictation(d){
           else{
             listening = false;
             setOrb("idle");
+            if(!heardSomething){
+              micBar("warn", "I did not catch anything. Tap the mic and start speaking straight away \u2014 it stops listening if the first moment is silent.",
+                "Try again", function(){ micBar("", ""); startListening(); });
+            }
             if(S.hands) tryAutoListen();
           }
         }
@@ -2100,22 +2119,42 @@ function nanoCall(prompt){
   });
 }
 
+function geminiSend(key, model, prompt, bearer){
+  var h = {"content-type":"application/json"};
+  /* Google is moving from standard keys to authorization keys. The docs show
+     x-goog-api-key; if that is refused we try the bearer form before giving up. */
+  if(bearer) h["authorization"] = "Bearer " + key; else h["x-goog-api-key"] = key;
+  return fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
+    method:"POST", headers:h,
+    body:JSON.stringify({contents:[{role:"user", parts:[{text:String(prompt)}]}]})
+  });
+}
 function geminiCall(prompt, opts){
   var key = S.keys.gemini, model = S.models.gemini || PROVIDERS.gemini.model;
   if(!key) return Promise.reject({code:"no_key"});
-  return fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
-    method:"POST",
-    headers:{"content-type":"application/json", "x-goog-api-key":key},
-    body:JSON.stringify({contents:[{role:"user", parts:[{text:String(prompt)}]}]})
+  return geminiSend(key, model, prompt, false).then(function(r){
+    if(r.status === 401 || r.status === 403) return geminiSend(key, model, prompt, true);
+    return r;
   }).then(function(r){
-    if(r.status === 400 || r.status === 401 || r.status === 403) throw {code:"bad_key"};
+    if(r.status === 401 || r.status === 403) throw {code:"bad_key"};
     if(r.status === 429) throw {code:"rate_limited"};
-    if(!r.ok) return r.text().then(function(t){ throw {code:"http_" + r.status, message:String(t).slice(0,200)}; });
+    if(!r.ok){
+      return r.text().then(function(t){
+        var msg = String(t);
+        try{
+          var e = JSON.parse(t);
+          if(e && e.error && e.error.message) msg = e.error.message;
+        }catch(err){}
+        throw {code:r.status === 400 ? "bad_request" : "http_" + r.status, message:msg.slice(0,180)};
+      });
+    }
     return r.json();
   }).then(function(j){
     var c = j && j.candidates && j.candidates[0];
     var parts = (c && c.content && c.content.parts) || [];
-    return parts.map(function(p){ return p.text || ""; }).join("");
+    var out = parts.map(function(p){ return p.text || ""; }).join("");
+    if(!out) throw {code:"empty_answer"};
+    return out;
   });
 }
 
