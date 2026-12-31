@@ -2,7 +2,7 @@
    Code and pages are fetched fresh when there is a connection, so an update
    always arrives; the cached copy is the fallback when offline. Pictures,
    which do not change, are served from the cache first. */
-const CACHE = "mitra-v3";
+const CACHE = "mitra-v4";
 const SHELL = [
   "./", "./index.html", "./app.js", "./manifest.webmanifest",
   "./icon-192.png", "./icon-512.png",
@@ -33,12 +33,15 @@ self.addEventListener("fetch", e => {
 
   const isCode = e.request.mode === "navigate" || /\.(js|html|webmanifest)$/.test(url.pathname);
   if (isCode) {
+    /* "no-store" skips Safari's own file cache too, which kept serving an
+       old app.js even after the site data was cleared. */
     e.respondWith(
-      fetch(e.request).then(r => {
+      fetch(e.request.url, {cache: "no-store", credentials: "same-origin"}).then(r => {
         const copy = r.clone();
         caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {});
         return r;
-      }).catch(() => caches.match(e.request).then(hit => hit || caches.match("./index.html")))
+      }).catch(() => caches.match(e.request, {ignoreSearch: true})
+                     .then(hit => hit || caches.match("./index.html")))
     );
   } else {
     e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request)));

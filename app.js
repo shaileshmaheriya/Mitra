@@ -939,10 +939,12 @@ function handleTurn(text){
     return;
   }
 
+  awaitingAnswer = true;
   logit("asking " + S.provider + "\u2026");
   sample.json(buildPrompt(text), {cache:false})
     .then(function(raw){
       logit("answer received");
+      awaitingAnswer = false;
       var a = safeAnalysis(raw, text);
       cards.forEach(function(c){ fillCard(c, a); });
       recordStats(a);
@@ -957,6 +959,7 @@ function handleTurn(text){
       return speak(toSay);
     })
     .catch(function(err){
+      awaitingAnswer = false;
       var code = err && err.code ? err.code : "";
       logit("answer FAILED", code + (err && err.message ? " \u2014 " + String(err.message).slice(0, 70) : ""));
       cards.forEach(function(c){
@@ -977,8 +980,11 @@ function handleTurn(text){
     })
     .then(function(){
       busy = false;
-      setOrb("idle");
-      if(S.hands && S.screen === "talk") tryAutoListen();
+      awaitingAnswer = false;
+      if(!listening){
+        setOrb("idle");
+        if(S.hands && S.screen === "talk") tryAutoListen();
+      }
     });
 }
 
@@ -989,7 +995,7 @@ function handleTurn(text){
    ============================================================ */
 /* A plain record of what the microphone and the engine actually did,
    so a problem can be read rather than guessed at. */
-var BUILD = "2026-12-31 m";   /* shown in Settings so the running version is never in doubt */
+var BUILD = "2026-12-31 n";   /* shown in Settings so the running version is never in doubt */
 var LOG = [];
 function logit(tag, extra){
   var t = (performance.now() / 1000).toFixed(1);
@@ -1145,9 +1151,28 @@ function speak(text){
       setTimeout(function(){ faceQuiet(); idleStage(); done(); }, Math.min(ms, 12000));
     });
   }
-  return tts.speak(t, {voice:S.voice, rate:S.rate, language:"en"})
-    .catch(function(){})
-    .then(function(){ faceQuiet(); idleStage(); });
+  /* iPhone's voice sometimes never reports that it has finished. Waiting
+     for that signal froze the app after her first reply, so stop waiting
+     once the line has had time to be spoken. */
+  var expected = t.length / (13 * (S.rate || 1)) * 1000 + 2500;
+  var myTurn = ++speakId;          /* an older sentence's timer must not end this one */
+  logit("voice: speaking");
+  var spoken = tts.speak(t, {voice:S.voice, rate:S.rate, language:"en"}).catch(function(){})
+    .then(function(){ return "done"; });
+  var cutoff = new Promise(function(go){ setTimeout(function(){ go("timed out"); }, Math.min(expected, 30000)); });
+  return Promise.race([spoken, cutoff]).then(function(how){
+    if(myTurn !== speakId) return;
+    logit("voice: " + how);
+    faceQuiet(); idleStage();
+  });
+}
+
+var speakId = 0;
+/* stop her mid-sentence, e.g. when you tap the mic to answer */
+function stopSpeaking(){
+  speakId++;
+  if(tts && tts.stop){ try{ tts.stop(); }catch(e){} }
+  if(FACE.speaking){ faceQuiet(); idleStage(); }
 }
 
 function idleStage(){
@@ -1200,7 +1225,7 @@ function hasWake(t){
   return /\b(hey|hi|hello|ok|okay)[ ,]+(teacher|coach|speak coach|lingo)\b/i.test(t);
 }
 
-var finishing = false, heardSomething = false, heardLogged = false, lastPartial = "";
+var finishing = false, heardSomething = false, heardLogged = false, lastPartial = "", awaitingAnswer = false;
 function finishTurn(){
   if(finishing) return;
   finishing = true;
@@ -1300,6 +1325,13 @@ function handsOffWithNote(){
 
 /* mic button */
 $("orb").addEventListener("click", function(){
+  /* While she is still speaking, a tap means "my turn": cut her off and
+     listen. This must happen inside the tap, or an iPhone refuses the mic. */
+  if(busy && !awaitingAnswer){
+    logit("you interrupted her");
+    stopSpeaking();
+    busy = false;
+  }
   if(busy) return;
   if(!dict){
     micBar("warn",
