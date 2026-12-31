@@ -315,19 +315,19 @@ function today(){ return new Date().toISOString().slice(0,10); }
    Swapping them in time with the words gives real lip sync.
    ------------------------------------------------------------ */
 var P = {
-  rest:"rest.webp", smile:"smile.webp",
-  small:"small.webp", teeth:"teeth.webp",
-  mid:"mid.webp", wide:"wide.webp",
-  round:"round.webp", pucker:"pucker.webp",
-  blink:"blink.webp"
+  rest:"img/rest.webp", smile:"img/smile.webp",
+  small:"img/small.webp", teeth:"img/teeth.webp",
+  mid:"img/mid.webp", wide:"img/wide.webp",
+  round:"img/round.webp", pucker:"img/pucker.webp",
+  blink:"img/blink.webp"
 };
 var A = {
-  neutral:"a_neutral.webp", happy:"a_happy.webp",
-  laughing:"a_laughing.webp", listening:"a_listening.webp",
-  question:"a_question.webp", sad:"a_sad.webp",
-  surprised:"a_surprised.webp", thinking:"a_thinking.webp",
-  angry:"a_angry.webp",
-  blink:"a_blink.webp"
+  neutral:"img/a_neutral.webp", happy:"img/a_happy.webp",
+  laughing:"img/a_laughing.webp", listening:"img/a_listening.webp",
+  question:"img/a_question.webp", sad:"img/a_sad.webp",
+  surprised:"img/a_surprised.webp", thinking:"img/a_thinking.webp",
+  angry:"img/a_angry.webp",
+  blink:"img/a_blink.webp"
 };
 
 /* Two coaches. The photo set has a mouth shape for every sound, so it lip-syncs
@@ -555,8 +555,6 @@ function setWave(s){
 function micFacts(){
   var f = {engine: usingOwnEars ? "browser" : "platform", embedded: null, allowed: null, perm: "unknown", ios: IS_IOS};
   try{ f.embedded = window.top !== window.self; }catch(e){ f.embedded = true; }
-  f.hasEngine = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
-  f.iosOther = IS_IOS_NOT_SAFARI;
   try{
     if(document.featurePolicy && document.featurePolicy.allowsFeature)
       f.allowed = document.featurePolicy.allowsFeature("microphone");
@@ -570,33 +568,17 @@ function micExplain(f, code){
   if(f.perm === "denied")
     return "The microphone was refused for this page earlier, and Chrome remembers it. "
          + "In Chrome: address bar icon \u2192 Permissions \u2192 reset, then reload this page and tap the mic again.";
-  if(f.iosOther)
-    return "On an iPhone or iPad only Safari can turn speech into text \u2014 Apple does not allow it in Chrome. Open this same link in Safari, then Share \u2192 Add to Home Screen. Everything else works here.";
-  if(f.perm === "prompt" || code === "dismissed")
-    return f.ios
-      ? "Tap the mic again and choose Allow. Safari asks twice \u2014 once for the microphone and once for speech recognition \u2014 so say yes to both."
-      : "Tap the mic again and choose Allow when the browser asks.";
-  if(!f.hasEngine)
-    return f.ios
-      ? "This browser has no speech recognition. On an iPhone, open the site in Safari rather than Chrome. If Safari also refuses, type on the Chat tab \u2014 Mitra still answers out loud."
-      : "This browser has no speech recognition. Open the site in Chrome.";
-  if(code === "no_speech")
-    return "I did not hear anything. Tap the mic and speak a little closer.";
   if(f.ios)
-    return "Safari would not start listening (" + (code || "unknown") + "). On the iPhone open Settings \u2192 Apps \u2192 Safari \u2192 Microphone and set it to Ask or Allow, then tap Try again.";
-  return "The browser did not give this page the microphone" + (code ? " (" + code + ")" : "")
+    return "iPhone and iPad browsers cannot turn speech into text inside a page. Type on the Chat tab \u2014 Mitra still answers out loud.";
+  return "Chrome did not give this page the microphone" + (code ? " (" + code + ")" : "")
        + ". Check no other app or tab is holding it, then tap Try again.";
 }
 function micBlocked(code){
   var f = micFacts();
   var show = function(){
-    var giveUp = (f.allowed === false) || f.iosOther || (f.ios && !f.hasEngine);
-    micBar(giveUp ? "bad" : "warn",
-      micExplain(f, code) + "  [" + f.engine + (f.hasEngine ? "" : ", no engine")
-        + (f.iosOther ? ", ios non-safari" : "")
-        + (f.allowed === false ? ", not permitted" : "") + ", " + f.perm + (code ? ", " + code : "") + "]",
-      giveUp ? "Use Chat" : "Try again",
-      giveUp ? function(){ showScreen("chat"); } : function(){ micBar("", ""); startListening(); });
+    micBar("bad", micExplain(f, code) + "  [" + f.engine + (f.allowed === false ? ", not permitted" : f.allowed === true ? ", permitted" : "") + ", " + f.perm + "]",
+      f.allowed === false || f.ios ? "Use Chat" : "Try again",
+      f.allowed === false || f.ios ? function(){ showScreen("chat"); } : function(){ micBar("", ""); startListening(); });
   };
   try{
     if(navigator.permissions && navigator.permissions.query){
@@ -931,10 +913,8 @@ function handleTurn(text){
     return;
   }
 
-  logit("asking " + S.provider + "\u2026");
   sample.json(buildPrompt(text), {cache:false})
     .then(function(raw){
-      logit("answer received");
       var a = safeAnalysis(raw, text);
       cards.forEach(function(c){ fillCard(c, a); });
       recordStats(a);
@@ -950,7 +930,6 @@ function handleTurn(text){
     })
     .catch(function(err){
       var code = err && err.code ? err.code : "";
-      logit("answer FAILED", code + (err && err.message ? " \u2014 " + String(err.message).slice(0, 70) : ""));
       cards.forEach(function(c){
         c.className = "card"; c.textContent = "";
         c.appendChild(el("div","why",
@@ -975,33 +954,9 @@ function handleTurn(text){
    browser's own engines. Android Chrome has both. iPhones can speak
    but not listen, so there typing stays the way in.
    ============================================================ */
-/* A plain record of what the microphone and the engine actually did,
-   so a problem can be read rather than guessed at. */
-var LOG = [];
-function logit(tag, extra){
-  var t = (performance.now() / 1000).toFixed(1);
-  LOG.push(t + "s  " + tag + (extra ? "  " + extra : ""));
-  if(LOG.length > 60) LOG.shift();
-  var box = document.getElementById("logBox");
-  if(box) box.textContent = LOG.slice(-22).join("\n");
-}
-function logHead(){
-  var f = (typeof micFacts === "function") ? micFacts() : {};
-  var ua = (navigator.userAgent || "").replace(/^Mozilla\/5.0 /, "").slice(0, 70);
-  return ["device: " + ua,
-          "engine: " + (f.engine || "?") + (f.hasEngine ? "" : " (none)") +
-            (f.iosOther ? " ios-non-safari" : "") + "  permission: " + (f.perm || "?"),
-          "corrector: " + S.provider + (S.keys && S.keys[S.provider] ? " (key set)" : " (no key)"),
-          "voice: " + (tts ? "yes" : "no") + "   coach: " + S.coach,
-          "----"].join("\n");
-}
-
 var UA = navigator.userAgent || "";
 var IS_IOS = /iPad|iPhone|iPod/.test(UA) ||
              (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-/* Every browser on an iPhone uses Apple's engine, but Apple gives speech
-   recognition to Safari alone. Chrome, Edge and Firefox there are refused. */
-var IS_IOS_NOT_SAFARI = IS_IOS && /CriOS|FxiOS|EdgiOS|OPiOS|GSA/i.test(UA);
 var usingOwnEars = false, usingOwnVoice = false;
 
 function webSpeechIn(){
@@ -1013,13 +968,9 @@ function webSpeechIn(){
     start: function(){
       return new Promise(function(ok, no){
         try{
-          /* an old recogniser still alive is the usual reason a start is ignored */
-          if(rec){ try{ rec.onend = null; rec.onerror = null; rec.abort(); }catch(e){} rec = null; }
           rec = new SR();
           rec.lang = "en-US";
-          /* iPhones and iPads refuse continuous mode and stop at once.
-             One phrase per start works there, which suits turn-taking anyway. */
-          rec.continuous = !IS_IOS;
+          rec.continuous = true;
           rec.interimResults = true;
           rec.onstart  = function(){ fire("state", {state:"listening"}); ok(); };
           rec.onresult = function(e){
@@ -1038,7 +989,7 @@ function webSpeechIn(){
             fire("state", {state:"idle", reason:code});
             no({code:code});
           };
-          rec.onend = function(){ rec = null; fire("state", {state:"idle", reason:"stopped"}); };
+          rec.onend = function(){ fire("state", {state:"idle", reason:"stopped"}); };
           rec.start();
         }catch(err){ no({code:"failed"}); }
       });
@@ -1154,7 +1105,7 @@ function setLive(text, partial){
 
 function armSilence(){
   clearTimeout(silenceTimer);
-  silenceTimer = setTimeout(function(){ finishTurn(); }, 2400);
+  silenceTimer = setTimeout(function(){ finishTurn(); }, 1500);
 }
 
 function stripWake(t){
@@ -1164,7 +1115,7 @@ function hasWake(t){
   return /\b(hey|hi|hello|ok|okay)[ ,]+(teacher|coach|speak coach|lingo)\b/i.test(t);
 }
 
-var finishing = false, heardSomething = false, heardLogged = false;
+var finishing = false;
 function finishTurn(){
   if(finishing) return;
   finishing = true;
@@ -1175,8 +1126,6 @@ function finishTurn(){
 
   var go = function(){
     finishing = false;
-    heardLogged = false;
-    logit("turn ends", text ? '"' + text.slice(0, 44) + '"' : "(nothing heard)");
     listening = false;
     if(!text){ setOrb("idle"); if(S.hands) tryAutoListen(); return; }
 
@@ -1199,38 +1148,26 @@ function finishTurn(){
   if(s && s.then) s.catch(function(){}).then(go); else go();
 }
 
-var startRetried = false;
-function startListening(retry){
+function startListening(){
   if(!dict || listening || busy) return;
   buffer = "";
   setLive("");
-  heardSomething = false;
-  logit("mic: start requested" + (retry ? " (retry)" : ""));
-  /* her voice and the microphone share one audio channel on a phone:
-     trying to listen while she still speaks is refused */
-  if(tts && tts.stop){ try{ tts.stop(); }catch(e){} }
   var p;
-  try{ p = dict.start(); }catch(e){ p = Promise.reject({code:"failed"}); }
+  try{ p = dict.start(); }catch(e){ return; }
   listening = true;
   setOrb("listening");
   if(p && p.catch){
     p.catch(function(err){
       listening = false; setOrb("idle");
       var code = err && err.code ? err.code : "";
-      logit("mic: refused", code);
-      if(code === "not_granted"){ micBlocked(code); autoRestartOk = false; return; }
-      if(code === "dismissed"){
+      if(code === "not_granted"){
+        micBlocked(code);
+      }else if(code === "dismissed"){
         micBar("warn", "The microphone request was closed. Tap Try again and choose Allow.",
           "Try again", function(){ micBar("", ""); startListening(); });
-        autoRestartOk = false; return;
+      }else{
+        micBlocked(code);
       }
-      /* a start that is simply ignored usually works on the second try */
-      if(!retry && !startRetried){
-        startRetried = true;
-        setTimeout(function(){ startRetried = false; startListening(true); }, 400);
-        return;
-      }
-      micBlocked(code);
       autoRestartOk = false;
     });
   }
@@ -1815,7 +1752,6 @@ $("segProvider2").addEventListener("click", pickProvider);
 
 $("btnSettings").addEventListener("click", function(){
   syncProvider();
-  $("logBox").textContent = logHead() + "\n" + LOG.slice(-22).join("\n");
   $("sheet").classList.add("on");
 });
 $("keySave").addEventListener("click", function(){
@@ -1843,8 +1779,6 @@ $("keyTest").addEventListener("click", function(){
         c === "bad_key" ? "That key was refused. Check you copied all of it."
       : c === "rate_limited" ? "Too many requests \u2014 wait a moment and test again."
       : c === "no_key" ? "Paste a key first."
-      : c === "bad_request" ? "Google refused it: " + (e.message || "check the model name below.")
-      : c === "empty_answer" ? "The model answered with nothing. Try a different model name below."
       : (c === "no_builtin" || c === "builtin_unavailable") ? "This computer cannot run the free built-in model. Pick Google or Claude."
       : c === "builtin_failed" ? "The built-in model could not answer. Try again, or pick Google."
       : "Could not reach it (" + (c || "network") + ").";
@@ -2004,22 +1938,6 @@ function finishOnb(){
   if(!S.turns.length){ addCoach(hello); speak(hello); }
 }
 
-
-$("logCopy").addEventListener("click", function(){
-  var text = logHead() + "\n" + LOG.join("\n");
-  var done = function(){ $("logCopy").textContent = "Copied"; setTimeout(function(){ $("logCopy").textContent = "Copy"; }, 1600); };
-  if(navigator.clipboard && navigator.clipboard.writeText){
-    navigator.clipboard.writeText(text).then(done, function(){ showLogFallback(text); });
-  }else{ showLogFallback(text); }
-});
-$("logClear").addEventListener("click", function(){ LOG = []; $("logBox").textContent = ""; });
-function showLogFallback(text){
-  var box = $("logBox");
-  box.textContent = text;
-  var r = document.createRange(); r.selectNodeContents(box);
-  var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
-  $("logCopy").textContent = "Select all & copy";
-}
 $("btnCloseSheet").addEventListener("click", function(){ $("sheet").classList.remove("on"); });
 $("sheet").addEventListener("click", function(e){ if(e.target === this) this.classList.remove("on"); });
 
@@ -2027,15 +1945,12 @@ function wireDictation(d){
   try{
     d.onPartial(function(e){
       if(!e || typeof e.text !== "string") return;
-      heardSomething = true;
-      if(!heardLogged){ heardLogged = true; logit("mic: hearing you"); }
       if(micTesting){ micHeard = e.text; return; }
       setLive((buffer + " " + e.text).trim(), true);
       armSilence();
     });
     d.onFinal(function(e){
       if(!e || typeof e.text !== "string" || !e.text.trim()) return;
-      logit("mic: phrase", '"' + e.text.trim().slice(0, 44) + '"');
       if(micTesting){ micHeard = (micHeard + " " + e.text).trim(); return; }
       buffer = (buffer + " " + e.text).trim();
       setLive(buffer, false);
@@ -2043,7 +1958,6 @@ function wireDictation(d){
     });
     d.onState(function(e){
       if(!e) return;
-      logit("mic: " + e.state, e.reason || "");
       if(e.state === "listening"){
         listening = true;
         micBar("", "", "");
@@ -2055,10 +1969,6 @@ function wireDictation(d){
           else{
             listening = false;
             setOrb("idle");
-            if(!heardSomething){
-              micBar("warn", "I did not catch anything. Tap the mic and start speaking straight away \u2014 it stops listening if the first moment is silent.",
-                "Try again", function(){ micBar("", ""); startListening(); });
-            }
             if(S.hands) tryAutoListen();
           }
         }
@@ -2167,42 +2077,22 @@ function nanoCall(prompt){
   });
 }
 
-function geminiSend(key, model, prompt, bearer){
-  var h = {"content-type":"application/json"};
-  /* Google is moving from standard keys to authorization keys. The docs show
-     x-goog-api-key; if that is refused we try the bearer form before giving up. */
-  if(bearer) h["authorization"] = "Bearer " + key; else h["x-goog-api-key"] = key;
-  return fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
-    method:"POST", headers:h,
-    body:JSON.stringify({contents:[{role:"user", parts:[{text:String(prompt)}]}]})
-  });
-}
 function geminiCall(prompt, opts){
   var key = S.keys.gemini, model = S.models.gemini || PROVIDERS.gemini.model;
   if(!key) return Promise.reject({code:"no_key"});
-  return geminiSend(key, model, prompt, false).then(function(r){
-    if(r.status === 401 || r.status === 403) return geminiSend(key, model, prompt, true);
-    return r;
+  return fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
+    method:"POST",
+    headers:{"content-type":"application/json", "x-goog-api-key":key},
+    body:JSON.stringify({contents:[{role:"user", parts:[{text:String(prompt)}]}]})
   }).then(function(r){
-    if(r.status === 401 || r.status === 403) throw {code:"bad_key"};
+    if(r.status === 400 || r.status === 401 || r.status === 403) throw {code:"bad_key"};
     if(r.status === 429) throw {code:"rate_limited"};
-    if(!r.ok){
-      return r.text().then(function(t){
-        var msg = String(t);
-        try{
-          var e = JSON.parse(t);
-          if(e && e.error && e.error.message) msg = e.error.message;
-        }catch(err){}
-        throw {code:r.status === 400 ? "bad_request" : "http_" + r.status, message:msg.slice(0,180)};
-      });
-    }
+    if(!r.ok) return r.text().then(function(t){ throw {code:"http_" + r.status, message:String(t).slice(0,200)}; });
     return r.json();
   }).then(function(j){
     var c = j && j.candidates && j.candidates[0];
     var parts = (c && c.content && c.content.parts) || [];
-    var out = parts.map(function(p){ return p.text || ""; }).join("");
-    if(!out) throw {code:"empty_answer"};
-    return out;
+    return parts.map(function(p){ return p.text || ""; }).join("");
   });
 }
 
