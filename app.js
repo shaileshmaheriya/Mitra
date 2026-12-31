@@ -836,7 +836,7 @@ function scrollDown(){
    ============================================================ */
 function buildPrompt(text){
   var sc = SCENARIOS.filter(function(x){ return x.id === S.scenario; })[0] || SCENARIOS[0];
-  var history = S.turns.slice(-8).map(function(t){
+  var history = S.turns.slice(-4).map(function(t){
     return (t.role === "user" ? "Learner: " : "Teacher: ") + t.text;
   }).join("\n");
 
@@ -861,14 +861,14 @@ function buildPrompt(text){
     "IMPORTANT: this text came from speech recognition. Ignore missing punctuation, missing capital letters, and obvious mis-heard words. Only judge grammar, word choice and word order.",
     strictness,
     "",
-    "Reply with ONLY a JSON object, no other text, in exactly this shape:",
+    "Reply with ONLY this JSON, nothing else:",
     "{",
-    '  "ok": true if there are no mistakes worth correcting, else false,',
-    '  "corrected": "the learner sentence rewritten correctly, keeping their meaning and their words where possible",',
-    '  "errors": [ { "wrong": "the exact wrong words from the learner", "right": "the corrected words only", "rule": "a short grammar rule name, 1-3 words", "why": "one very simple sentence, maximum 14 words" } ],',
-    '  "natural": "a more natural way a native speaker would say it, or empty string if already natural",',
-    '  "reply": "your spoken answer as the teacher: 1 to 3 short sentences that continue the conversation naturally and ALWAYS end with a question",',
-    '  "score": a number 0-100 for how correct and natural the sentence was,',
+    '  "ok": true if nothing needs correcting,',
+    '  "corrected": "their sentence rewritten correctly, keeping their meaning",',
+    '  "errors": [ { "wrong": "their exact wrong words", "right": "the fix only", "rule": "1-3 word rule name", "why": "one simple sentence, max 14 words" } ],',
+    '  "natural": "a more natural wording, or empty string",',
+    '  "reply": "your spoken answer: 1 to 3 short sentences, always ending with a question",',
+    '  "score": 0-100,',
     '  "tip": "one short speaking tip, or empty string",',
     (S.lang !== "none"
       ? '  "local": "explain the mistakes in ' + S.lang + ', written in the ' + S.lang + ' script, 1 to 2 short sentences. Empty string if there were no mistakes."'
@@ -988,7 +988,7 @@ function handleTurn(text){
    ============================================================ */
 /* A plain record of what the microphone and the engine actually did,
    so a problem can be read rather than guessed at. */
-var BUILD = "2026-12-31 g";   /* shown in Settings so the running version is never in doubt */
+var BUILD = "2026-12-31 h";   /* shown in Settings so the running version is never in doubt */
 var LOG = [];
 function logit(tag, extra){
   var t = (performance.now() / 1000).toFixed(1);
@@ -2104,7 +2104,7 @@ $("btnMute").classList.add("on");
 var PROVIDERS = {
   chrome: {label:"Free, on this computer", needsKey:false, model:"",
            note:"Free and private \u2014 Chrome runs the model on this computer. No key, no bills, works offline."},
-  gemini: {label:"Google (free key)", needsKey:true, model:"gemini-flash-latest",
+  gemini: {label:"Google (free key)", needsKey:true, model:"gemini-3.5-flash-lite",
            note:"Free key from aistudio.google.com \u2014 no card needed. Works on any computer."},
   claude: {label:"Claude (paid key)", needsKey:true, model:"claude-haiku-5-5",
            note:"Best corrections. Key from console.anthropic.com. You pay per sentence."}
@@ -2118,7 +2118,11 @@ function loadKey(){
       claude: localStorage.getItem("mitra_key_claude") || ""
     };
     S.models = {
-      gemini: localStorage.getItem("mitra_model_gemini") || PROVIDERS.gemini.model,
+      gemini: (function(){
+        var saved = localStorage.getItem("mitra_model_gemini");
+        if(!saved || saved === "gemini-flash-latest") return PROVIDERS.gemini.model;  /* move off the slow default */
+        return saved;
+      })(),
       claude: localStorage.getItem("mitra_model_claude") || PROVIDERS.claude.model
     };
   }catch(e){
@@ -2198,13 +2202,16 @@ function geminiSend(key, model, prompt, bearer){
   if(bearer) h["authorization"] = "Bearer " + key; else h["x-goog-api-key"] = key;
   return fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
     method:"POST", headers:h,
-    body:JSON.stringify({contents:[{role:"user", parts:[{text:String(prompt)}]}]})
+    body:JSON.stringify({
+      contents:[{role:"user", parts:[{text:String(prompt)}]}],
+      generationConfig:{maxOutputTokens:700}
+    })
   });
 }
 /* If the chosen model name is not served, work down this list and keep
    whichever answers, so a stale default fixes itself. */
-var GEMINI_MODELS = ["gemini-flash-latest", "gemini-3.6-flash", "gemini-3.5-flash-lite",
-                     "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+var GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-3.6-flash",
+                     "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
 
 function geminiCall(prompt, opts){
   var key = S.keys.gemini;
