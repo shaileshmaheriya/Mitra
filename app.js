@@ -836,7 +836,7 @@ function scrollDown(){
    ============================================================ */
 function buildPrompt(text){
   var sc = SCENARIOS.filter(function(x){ return x.id === S.scenario; })[0] || SCENARIOS[0];
-  var history = S.turns.slice(-8).map(function(t){
+  var history = S.turns.slice(-4).map(function(t){
     return (t.role === "user" ? "Learner: " : "Teacher: ") + t.text;
   }).join("\n");
 
@@ -861,14 +861,14 @@ function buildPrompt(text){
     "IMPORTANT: this text came from speech recognition. Ignore missing punctuation, missing capital letters, and obvious mis-heard words. Only judge grammar, word choice and word order.",
     strictness,
     "",
-    "Reply with ONLY a JSON object, no other text, in exactly this shape:",
+    "Reply with ONLY this JSON, nothing else:",
     "{",
-    '  "ok": true if there are no mistakes worth correcting, else false,',
-    '  "corrected": "the learner sentence rewritten correctly, keeping their meaning and their words where possible",',
-    '  "errors": [ { "wrong": "the exact wrong words from the learner", "right": "the corrected words only", "rule": "a short grammar rule name, 1-3 words", "why": "one very simple sentence, maximum 14 words" } ],',
-    '  "natural": "a more natural way a native speaker would say it, or empty string if already natural",',
-    '  "reply": "your spoken answer as the teacher: 1 to 3 short sentences that continue the conversation naturally and ALWAYS end with a question",',
-    '  "score": a number 0-100 for how correct and natural the sentence was,',
+    '  "ok": true if nothing needs correcting,',
+    '  "corrected": "their sentence rewritten correctly, keeping their meaning",',
+    '  "errors": [ { "wrong": "their exact wrong words", "right": "the fix only", "rule": "1-3 word rule name", "why": "one simple sentence, max 14 words" } ],',
+    '  "natural": "a more natural wording, or empty string",',
+    '  "reply": "your spoken answer: 1 to 3 short sentences, always ending with a question",',
+    '  "score": 0-100,',
     '  "tip": "one short speaking tip, or empty string",',
     (S.lang !== "none"
       ? '  "local": "explain the mistakes in ' + S.lang + ', written in the ' + S.lang + ' script, 1 to 2 short sentences. Empty string if there were no mistakes."'
@@ -963,7 +963,8 @@ function handleTurn(text){
         c.className = "card"; c.textContent = "";
         c.appendChild(el("div","why",
           code === "no_key" ? "Add your key in Settings and I can correct this."
-          : code === "network" ? "Could not reach " + correctorName() + ". Check the connection, then try again."
+          : code === "network" ? "The connection dropped three times. Move somewhere with better signal, or switch between mobile data and Wi-Fi, then say it again."
+          : code === "timeout" ? "No answer after 25 seconds. Say it again \u2014 it usually goes through on the next try."
           : code === "no_model" ? "No model answered. Open Settings and press Test it \u2014 it will say which names were refused."
           : (code === "no_builtin" || code === "builtin_unavailable") ? "This computer cannot run the free model. Choose Google or Claude in Settings."
           : code === "builtin_failed" ? "The built-in model could not answer that. Try again."
@@ -988,6 +989,7 @@ function handleTurn(text){
    ============================================================ */
 /* A plain record of what the microphone and the engine actually did,
    so a problem can be read rather than guessed at. */
+var BUILD = "2026-12-31 k";   /* shown in Settings so the running version is never in doubt */
 var LOG = [];
 function logit(tag, extra){
   var t = (performance.now() / 1000).toFixed(1);
@@ -999,7 +1001,8 @@ function logit(tag, extra){
 function logHead(){
   var f = (typeof micFacts === "function") ? micFacts() : {};
   var ua = (navigator.userAgent || "").replace(/^Mozilla\/5.0 /, "").slice(0, 70);
-  return ["device: " + ua,
+  return ["build: " + BUILD,
+          "device: " + ua,
           "engine: " + (f.engine || "?") + (f.hasEngine ? "" : " (none)") +
             (f.standalone ? " home-screen-app" : " in-browser") +
             (f.iosOther ? " ios-non-safari" : "") + "  permission: " + (f.perm || "?"),
@@ -1055,7 +1058,20 @@ function webSpeechIn(){
         }catch(err){ no({code:"failed"}); }
       });
     },
-    stop: function(){ try{ rec && rec.stop(); }catch(e){} return Promise.resolve(); },
+    /* Wait until the recogniser has really finished, so its last words
+       arrive before anyone reads them. Never wait more than 3 seconds. */
+    stop: function(){
+      return new Promise(function(done){
+        var r = rec;
+        if(!r){ done(); return; }
+        var over = false;
+        var finish = function(){ if(over) return; over = true; done(); };
+        var before = r.onend;
+        r.onend = function(){ try{ if(before) before.apply(this, arguments); }catch(e){} finish(); };
+        setTimeout(finish, 3000);
+        try{ r.stop(); }catch(e){ finish(); }
+      });
+    },
     onPartial: function(f){ h.partial.push(f); },
     onFinal:   function(f){ h.final.push(f); },
     onState:   function(f){ h.state.push(f); }
@@ -1181,11 +1197,16 @@ function finishTurn(){
   if(finishing) return;
   finishing = true;
   clearTimeout(silenceTimer);
-  var text = buffer.trim();
-  buffer = "";
-  setLive("");
+  if(listening) setStageText("Mitra", "One moment\u2026");
 
   var go = function(){
+    /* Read the words only AFTER the microphone has closed. On an iPhone,
+       Safari hands over everything you said at the very end, so reading
+       first meant reading nothing. */
+    clearTimeout(silenceTimer);
+    var text = buffer.trim();
+    buffer = "";
+    setLive("");
     finishing = false;
     heardLogged = false;
     logit("turn ends", text ? '"' + text.slice(0, 44) + '"' : "(nothing heard)");
@@ -2051,7 +2072,7 @@ function wireDictation(d){
       if(micTesting){ micHeard = (micHeard + " " + e.text).trim(); return; }
       buffer = (buffer + " " + e.text).trim();
       setLive(buffer, false);
-      armSilence();
+      if(!finishing) armSilence();      /* already closing: just keep the words */
     });
     d.onState(function(e){
       if(!e) return;
@@ -2102,7 +2123,7 @@ $("btnMute").classList.add("on");
 var PROVIDERS = {
   chrome: {label:"Free, on this computer", needsKey:false, model:"",
            note:"Free and private \u2014 Chrome runs the model on this computer. No key, no bills, works offline."},
-  gemini: {label:"Google (free key)", needsKey:true, model:"gemini-flash-latest",
+  gemini: {label:"Google (free key)", needsKey:true, model:"gemini-3.5-flash-lite",
            note:"Free key from aistudio.google.com \u2014 no card needed. Works on any computer."},
   claude: {label:"Claude (paid key)", needsKey:true, model:"claude-haiku-5-5",
            note:"Best corrections. Key from console.anthropic.com. You pay per sentence."}
@@ -2116,7 +2137,11 @@ function loadKey(){
       claude: localStorage.getItem("mitra_key_claude") || ""
     };
     S.models = {
-      gemini: localStorage.getItem("mitra_model_gemini") || PROVIDERS.gemini.model,
+      gemini: (function(){
+        var saved = localStorage.getItem("mitra_model_gemini");
+        if(!saved || saved === "gemini-flash-latest") return PROVIDERS.gemini.model;  /* move off the slow default */
+        return saved;
+      })(),
       claude: localStorage.getItem("mitra_model_claude") || PROVIDERS.claude.model
     };
   }catch(e){
@@ -2179,10 +2204,40 @@ function nanoCall(prompt){
   });
 }
 
+/* A phone connection drops packets. One failed attempt is not an answer,
+   and a request that never returns must not hang for ever either. */
 function fetchJson(url, init){
-  return fetch(url, init).catch(function(e){
-    throw {code:"network", message:String((e && e.message) || e).slice(0, 120)};
+  var ctrl = null, timer = null;
+  try{
+    ctrl = new AbortController();
+    init = Object.assign({}, init, {signal: ctrl.signal});
+    timer = setTimeout(function(){ try{ ctrl.abort(); }catch(e){} }, 25000);
+  }catch(e){}
+  return fetch(url, init).then(function(r){
+    if(timer) clearTimeout(timer);
+    return r;
+  }, function(e){
+    if(timer) clearTimeout(timer);
+    var aborted = e && (e.name === "AbortError");
+    throw {code:aborted ? "timeout" : "network",
+           message:aborted ? "no answer after 25 seconds" : String((e && e.message) || e).slice(0, 120)};
   });
+}
+
+/* Try again on a dropped connection, twice, with a short wait between. */
+function withRetry(make, tries){
+  tries = tries || 3;
+  var attempt = function(n){
+    return make().catch(function(e){
+      var c = e && e.code;
+      if((c === "network" || c === "timeout") && n < tries){
+        logit("connection failed, retrying", "(" + n + " of " + (tries - 1) + ")");
+        return new Promise(function(go){ setTimeout(go, 700 * n); }).then(function(){ return attempt(n + 1); });
+      }
+      throw e;
+    });
+  };
+  return attempt(1);
 }
 
 function correctorName(){
@@ -2194,15 +2249,18 @@ function geminiSend(key, model, prompt, bearer){
   /* Google is moving from standard keys to authorization keys. The docs show
      x-goog-api-key; if that is refused we try the bearer form before giving up. */
   if(bearer) h["authorization"] = "Bearer " + key; else h["x-goog-api-key"] = key;
-  return fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
+  return fetchJson("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
     method:"POST", headers:h,
-    body:JSON.stringify({contents:[{role:"user", parts:[{text:String(prompt)}]}]})
+    body:JSON.stringify({
+      contents:[{role:"user", parts:[{text:String(prompt)}]}],
+      generationConfig:{maxOutputTokens:700}
+    })
   });
 }
 /* If the chosen model name is not served, work down this list and keep
    whichever answers, so a stale default fixes itself. */
-var GEMINI_MODELS = ["gemini-flash-latest", "gemini-3.6-flash", "gemini-3.5-flash-lite",
-                     "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+var GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-3.6-flash",
+                     "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
 
 function geminiCall(prompt, opts){
   var key = S.keys.gemini;
@@ -2215,9 +2273,7 @@ function geminiCall(prompt, opts){
     if(i >= list.length)
       return Promise.reject({code:"no_model", message:"no model answered \u2014 tried " + rejected.join(", ")});
     var model = list[i];
-    return geminiSend(key, model, prompt, bearer).catch(function(e){
-      throw {code:"network", message:String((e && e.message) || e).slice(0, 120)};
-    }).then(function(r){
+    return withRetry(function(){ return geminiSend(key, model, prompt, bearer); }).then(function(r){
       if((r.status === 401 || r.status === 403) && !bearer) return attempt(i, true);
       if(r.status === 401 || r.status === 403) throw {code:"bad_key"};
       if(r.status === 429) throw {code:"rate_limited"};
@@ -2258,7 +2314,7 @@ function geminiCall(prompt, opts){
 function claudeCall(prompt, opts){
   var key = S.keys.claude, model = S.models.claude || PROVIDERS.claude.model;
   if(!key) return Promise.reject({code:"no_key"});
-  return fetchJson("https://api.anthropic.com/v1/messages", {
+  return withRetry(function(){ return fetchJson("https://api.anthropic.com/v1/messages", {
     method:"POST",
     headers:{
       "content-type":"application/json",
@@ -2271,7 +2327,7 @@ function claudeCall(prompt, opts){
       max_tokens:(opts && opts.max) || 900,
       messages:[{role:"user", content:String(prompt)}]
     })
-  }).then(function(r){
+  }); }).then(function(r){
     if(r.status === 401 || r.status === 403) throw {code:"bad_key"};
     if(r.status === 429) throw {code:"rate_limited"};
     if(!r.ok) return r.text().then(function(t){ throw {code:"http_" + r.status, message:String(t).slice(0,200)}; });
