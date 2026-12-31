@@ -556,6 +556,7 @@ function micFacts(){
   var f = {engine: usingOwnEars ? "browser" : "platform", embedded: null, allowed: null, perm: "unknown", ios: IS_IOS};
   try{ f.embedded = window.top !== window.self; }catch(e){ f.embedded = true; }
   f.hasEngine = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  f.iosOther = IS_IOS_NOT_SAFARI;
   try{
     if(document.featurePolicy && document.featurePolicy.allowsFeature)
       f.allowed = document.featurePolicy.allowsFeature("microphone");
@@ -569,6 +570,8 @@ function micExplain(f, code){
   if(f.perm === "denied")
     return "The microphone was refused for this page earlier, and Chrome remembers it. "
          + "In Chrome: address bar icon \u2192 Permissions \u2192 reset, then reload this page and tap the mic again.";
+  if(f.iosOther)
+    return "On an iPhone or iPad only Safari can turn speech into text \u2014 Apple does not allow it in Chrome. Open this same link in Safari, then Share \u2192 Add to Home Screen. Everything else works here.";
   if(f.perm === "prompt" || code === "dismissed")
     return f.ios
       ? "Tap the mic again and choose Allow. Safari asks twice \u2014 once for the microphone and once for speech recognition \u2014 so say yes to both."
@@ -580,16 +583,17 @@ function micExplain(f, code){
   if(code === "no_speech")
     return "I did not hear anything. Tap the mic and speak a little closer.";
   if(f.ios)
-    return "Safari would not start listening (" + (code || "unknown") + "). Check Settings \u2192 Safari \u2192 Microphone is set to Ask or Allow, then tap Try again.";
+    return "Safari would not start listening (" + (code || "unknown") + "). On the iPhone open Settings \u2192 Apps \u2192 Safari \u2192 Microphone and set it to Ask or Allow, then tap Try again.";
   return "The browser did not give this page the microphone" + (code ? " (" + code + ")" : "")
        + ". Check no other app or tab is holding it, then tap Try again.";
 }
 function micBlocked(code){
   var f = micFacts();
   var show = function(){
-    var giveUp = (f.allowed === false) || (f.ios && !f.hasEngine);
+    var giveUp = (f.allowed === false) || f.iosOther || (f.ios && !f.hasEngine);
     micBar(giveUp ? "bad" : "warn",
       micExplain(f, code) + "  [" + f.engine + (f.hasEngine ? "" : ", no engine")
+        + (f.iosOther ? ", ios non-safari" : "")
         + (f.allowed === false ? ", not permitted" : "") + ", " + f.perm + (code ? ", " + code : "") + "]",
       giveUp ? "Use Chat" : "Try again",
       giveUp ? function(){ showScreen("chat"); } : function(){ micBar("", ""); startListening(); });
@@ -971,6 +975,9 @@ function handleTurn(text){
 var UA = navigator.userAgent || "";
 var IS_IOS = /iPad|iPhone|iPod/.test(UA) ||
              (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+/* Every browser on an iPhone uses Apple's engine, but Apple gives speech
+   recognition to Safari alone. Chrome, Edge and Firefox there are refused. */
+var IS_IOS_NOT_SAFARI = IS_IOS && /CriOS|FxiOS|EdgiOS|OPiOS|GSA/i.test(UA);
 var usingOwnEars = false, usingOwnVoice = false;
 
 function webSpeechIn(){
