@@ -931,8 +931,10 @@ function handleTurn(text){
     return;
   }
 
+  logit("asking " + S.provider + "\u2026");
   sample.json(buildPrompt(text), {cache:false})
     .then(function(raw){
+      logit("answer received");
       var a = safeAnalysis(raw, text);
       cards.forEach(function(c){ fillCard(c, a); });
       recordStats(a);
@@ -948,6 +950,7 @@ function handleTurn(text){
     })
     .catch(function(err){
       var code = err && err.code ? err.code : "";
+      logit("answer FAILED", code + (err && err.message ? " \u2014 " + String(err.message).slice(0, 70) : ""));
       cards.forEach(function(c){
         c.className = "card"; c.textContent = "";
         c.appendChild(el("div","why",
@@ -972,6 +975,27 @@ function handleTurn(text){
    browser's own engines. Android Chrome has both. iPhones can speak
    but not listen, so there typing stays the way in.
    ============================================================ */
+/* A plain record of what the microphone and the engine actually did,
+   so a problem can be read rather than guessed at. */
+var LOG = [];
+function logit(tag, extra){
+  var t = (performance.now() / 1000).toFixed(1);
+  LOG.push(t + "s  " + tag + (extra ? "  " + extra : ""));
+  if(LOG.length > 60) LOG.shift();
+  var box = document.getElementById("logBox");
+  if(box) box.textContent = LOG.slice(-22).join("\n");
+}
+function logHead(){
+  var f = (typeof micFacts === "function") ? micFacts() : {};
+  var ua = (navigator.userAgent || "").replace(/^Mozilla\/5.0 /, "").slice(0, 70);
+  return ["device: " + ua,
+          "engine: " + (f.engine || "?") + (f.hasEngine ? "" : " (none)") +
+            (f.iosOther ? " ios-non-safari" : "") + "  permission: " + (f.perm || "?"),
+          "corrector: " + S.provider + (S.keys && S.keys[S.provider] ? " (key set)" : " (no key)"),
+          "voice: " + (tts ? "yes" : "no") + "   coach: " + S.coach,
+          "----"].join("\n");
+}
+
 var UA = navigator.userAgent || "";
 var IS_IOS = /iPad|iPhone|iPod/.test(UA) ||
              (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -1140,7 +1164,7 @@ function hasWake(t){
   return /\b(hey|hi|hello|ok|okay)[ ,]+(teacher|coach|speak coach|lingo)\b/i.test(t);
 }
 
-var finishing = false, heardSomething = false;
+var finishing = false, heardSomething = false, heardLogged = false;
 function finishTurn(){
   if(finishing) return;
   finishing = true;
@@ -1151,6 +1175,8 @@ function finishTurn(){
 
   var go = function(){
     finishing = false;
+    heardLogged = false;
+    logit("turn ends", text ? '"' + text.slice(0, 44) + '"' : "(nothing heard)");
     listening = false;
     if(!text){ setOrb("idle"); if(S.hands) tryAutoListen(); return; }
 
@@ -1179,6 +1205,7 @@ function startListening(retry){
   buffer = "";
   setLive("");
   heardSomething = false;
+  logit("mic: start requested" + (retry ? " (retry)" : ""));
   /* her voice and the microphone share one audio channel on a phone:
      trying to listen while she still speaks is refused */
   if(tts && tts.stop){ try{ tts.stop(); }catch(e){} }
@@ -1190,6 +1217,7 @@ function startListening(retry){
     p.catch(function(err){
       listening = false; setOrb("idle");
       var code = err && err.code ? err.code : "";
+      logit("mic: refused", code);
       if(code === "not_granted"){ micBlocked(code); autoRestartOk = false; return; }
       if(code === "dismissed"){
         micBar("warn", "The microphone request was closed. Tap Try again and choose Allow.",
@@ -1787,6 +1815,7 @@ $("segProvider2").addEventListener("click", pickProvider);
 
 $("btnSettings").addEventListener("click", function(){
   syncProvider();
+  $("logBox").textContent = logHead() + "\n" + LOG.slice(-22).join("\n");
   $("sheet").classList.add("on");
 });
 $("keySave").addEventListener("click", function(){
@@ -1975,6 +2004,22 @@ function finishOnb(){
   if(!S.turns.length){ addCoach(hello); speak(hello); }
 }
 
+
+$("logCopy").addEventListener("click", function(){
+  var text = logHead() + "\n" + LOG.join("\n");
+  var done = function(){ $("logCopy").textContent = "Copied"; setTimeout(function(){ $("logCopy").textContent = "Copy"; }, 1600); };
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(done, function(){ showLogFallback(text); });
+  }else{ showLogFallback(text); }
+});
+$("logClear").addEventListener("click", function(){ LOG = []; $("logBox").textContent = ""; });
+function showLogFallback(text){
+  var box = $("logBox");
+  box.textContent = text;
+  var r = document.createRange(); r.selectNodeContents(box);
+  var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  $("logCopy").textContent = "Select all & copy";
+}
 $("btnCloseSheet").addEventListener("click", function(){ $("sheet").classList.remove("on"); });
 $("sheet").addEventListener("click", function(e){ if(e.target === this) this.classList.remove("on"); });
 
@@ -1983,12 +2028,14 @@ function wireDictation(d){
     d.onPartial(function(e){
       if(!e || typeof e.text !== "string") return;
       heardSomething = true;
+      if(!heardLogged){ heardLogged = true; logit("mic: hearing you"); }
       if(micTesting){ micHeard = e.text; return; }
       setLive((buffer + " " + e.text).trim(), true);
       armSilence();
     });
     d.onFinal(function(e){
       if(!e || typeof e.text !== "string" || !e.text.trim()) return;
+      logit("mic: phrase", '"' + e.text.trim().slice(0, 44) + '"');
       if(micTesting){ micHeard = (micHeard + " " + e.text).trim(); return; }
       buffer = (buffer + " " + e.text).trim();
       setLive(buffer, false);
@@ -1996,6 +2043,7 @@ function wireDictation(d){
     });
     d.onState(function(e){
       if(!e) return;
+      logit("mic: " + e.state, e.reason || "");
       if(e.state === "listening"){
         listening = true;
         micBar("", "", "");

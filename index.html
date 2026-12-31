@@ -785,6 +785,17 @@ header{border-bottom:1px solid var(--line);padding:14px 16px 11px}
           <button class="btn" id="keyClear">Remove key</button>
         </div>
       </div>
+      <div class="row" style="display:block">
+        <div class="lab">What the microphone did</div>
+        <div class="sub">Tap Copy and send it to whoever is helping you.</div>
+        <pre id="logBox" style="margin:9px 0 0;padding:10px;border-radius:12px;background:var(--panel-2);
+             border:1px solid var(--line);font-size:11px;line-height:1.5;max-height:170px;overflow:auto;
+             white-space:pre-wrap;word-break:break-word;color:var(--dim)"></pre>
+        <div style="display:flex;gap:8px;margin-top:9px">
+          <button class="btn" id="logCopy">Copy</button>
+          <button class="btn" id="logClear">Clear</button>
+        </div>
+      </div>
       <div class="row">
         <div><div class="lab">Your level</div><div class="sub">Changes how the teacher speaks</div></div>
         <div class="seg" id="segLevel">
