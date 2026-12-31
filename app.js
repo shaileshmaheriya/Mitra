@@ -995,7 +995,7 @@ function handleTurn(text){
    ============================================================ */
 /* A plain record of what the microphone and the engine actually did,
    so a problem can be read rather than guessed at. */
-var BUILD = "2026-12-31 n";   /* shown in Settings so the running version is never in doubt */
+var BUILD = "2026-12-31 p";   /* shown in Settings so the running version is never in doubt */
 var LOG = [];
 function logit(tag, extra){
   var t = (performance.now() / 1000).toFixed(1);
@@ -1022,6 +1022,7 @@ var IS_IOS = /iPad|iPhone|iPod/.test(UA) ||
              (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 /* Every browser on an iPhone uses Apple's engine, but Apple gives speech
    recognition to Safari alone. Chrome, Edge and Firefox there are refused. */
+var IS_ANDROID = /Android/i.test(UA);
 var IS_IOS_NOT_SAFARI = IS_IOS && /CriOS|FxiOS|EdgiOS|OPiOS|GSA/i.test(UA);
 var usingOwnEars = false, usingOwnVoice = false;
 
@@ -1091,6 +1092,180 @@ function webSpeechIn(){
     onState:   function(f){ h.state.push(f); }
   };
 }
+
+/* ------------------------------------------------------------
+   Recorder ears: the app records you itself and Google writes
+   down what you said. Apple's own speech engine on an iPhone
+   often goes deaf after her voice has played once; recording
+   with the microphone directly keeps working turn after turn.
+   ------------------------------------------------------------ */
+function recorderIn(){
+  var MD = navigator.mediaDevices;
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if(!MD || !MD.getUserMedia || !AC) return null;
+  var h = {partial:[], final:[], state:[]};
+  var fire = function(k, v){ for(var i=0;i<h[k].length;i++){ try{ h[k][i](v); }catch(e){} } };
+  var ctx = null, stream = null, src = null, proc = null, sink = null;
+  var chunks = [], rate = 48000, timer = null, session = 0;
+  var spoke = false, quietFor = 0, loudRun = 0, elapsed = 0, floor = 0.004;
+  var stopping = null;
+
+  function release(){
+    clearInterval(timer); timer = null;
+    try{ if(proc){ proc.onaudioprocess = null; proc.disconnect(); } }catch(e){}
+    try{ if(src) src.disconnect(); }catch(e){}
+    try{ if(sink) sink.disconnect(); }catch(e){}
+    try{ if(stream) stream.getTracks().forEach(function(t){ t.stop(); }); }catch(e){}
+    proc = src = sink = stream = null;
+    /* give the speaker back to her voice */
+    try{ if(ctx && ctx.state === "running") ctx.suspend(); }catch(e){}
+  }
+
+  function wav(){
+    var total = 0, i, j;
+    for(i=0;i<chunks.length;i++) total += chunks[i].length;
+    var step = rate / 16000, n = Math.floor(total / step);
+    var all = new Float32Array(total), o = 0;
+    for(i=0;i<chunks.length;i++){ all.set(chunks[i], o); o += chunks[i].length; }
+    var buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    var w = function(p, s){ for(var k=0;k<s.length;k++) v.setUint8(p + k, s.charCodeAt(k)); };
+    w(0,"RIFF"); v.setUint32(4, 36 + n*2, true); w(8,"WAVE"); w(12,"fmt ");
+    v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+    v.setUint32(24,16000,true); v.setUint32(28,32000,true); v.setUint16(32,2,true); v.setUint16(34,16,true);
+    w(36,"data"); v.setUint32(40, n*2, true);
+    var peak = 0.0001;
+    for(i=0;i<total;i++){ var a = Math.abs(all[i]); if(a > peak) peak = a; }
+    var gain = Math.min(8, 0.9 / peak);              /* a quiet phone mic is turned up */
+    for(i=0;i<n;i++){
+      var s0 = Math.floor(i*step), s1 = Math.min(total, Math.floor((i+1)*step)), sum = 0;
+      for(j=s0;j<s1;j++) sum += all[j];
+      var x = Math.max(-1, Math.min(1, (sum / Math.max(1, s1 - s0)) * gain));
+      v.setInt16(44 + i*2, x < 0 ? x*0x8000 : x*0x7FFF, true);
+    }
+    return new Blob([buf], {type:"audio/wav"});
+  }
+
+  function toBase64(blob){
+    return new Promise(function(ok, no){
+      var r = new FileReader();
+      r.onload = function(){ ok(String(r.result).split(",")[1] || ""); };
+      r.onerror = function(){ no({code:"read_failed"}); };
+      r.readAsDataURL(blob);
+    });
+  }
+
+  /* close the microphone, write the words down, hand them over */
+  function finish(withWords){
+    if(stopping) return stopping;
+    var mine = session;
+    var hadSpeech = spoke && chunks.length;
+    release();
+    if(!withWords || !hadSpeech){
+      chunks = [];
+      stopping = Promise.resolve().then(function(){
+        stopping = null;
+        if(mine === session) fire("state", {state:"idle", reason:"stopped"});
+      });
+      return stopping;
+    }
+    fire("state", {state:"writing", reason:"Google is writing down your words"});
+    try{ setStageText("Mitra", "One moment\u2026"); }catch(e){}
+    var blob = wav(); chunks = [];
+    stopping = toBase64(blob).then(function(b64){
+      return geminiTranscribe(b64, "audio/wav");
+    }).then(function(text){
+      text = String(text || "").trim();
+      if(text) fire("final", {text:text});
+    }, function(err){
+      logit("writing down failed", (err && (err.code + " " + (err.message || ""))) || "");
+    }).then(function(){
+      stopping = null;
+      fire("state", {state:"idle", reason:"stopped"});
+    });
+    return stopping;
+  }
+
+  return {
+    kind: "recorder",
+    start: function(){
+      session++;
+      var mine = session;
+      /* the audio engine must be woken inside your tap, or an iPhone keeps it asleep */
+      try{ if(!ctx) ctx = new AC(); if(ctx.state !== "running") ctx.resume(); }catch(e){}
+      return MD.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:true}}).then(function(s){
+        if(mine !== session){ s.getTracks().forEach(function(t){ t.stop(); }); throw {code:"aborted"}; }
+        stream = s;
+        try{ if(ctx.state !== "running") ctx.resume(); }catch(e){}
+        rate = ctx.sampleRate || 48000;
+        src = ctx.createMediaStreamSource(s);
+        proc = (ctx.createScriptProcessor || ctx.createJavaScriptNode).call(ctx, 4096, 1, 1);
+        sink = ctx.createGain(); sink.gain.value = 0;
+        chunks = []; spoke = false; quietFor = 0; loudRun = 0; elapsed = 0; floor = 0.004;
+        proc.onaudioprocess = function(e){
+          var d = e.inputBuffer.getChannelData(0);
+          chunks.push(new Float32Array(d));
+          var sum = 0;
+          for(var i=0;i<d.length;i+=4) sum += d[i]*d[i];
+          var rms = Math.sqrt(sum / (d.length/4));
+          var ms = d.length / rate * 1000;
+          elapsed += ms;
+          if(elapsed < 350){ if(rms < 0.02) floor = Math.max(floor, rms); else { spoke = true; fire("partial", {text:"\u2026"}); } return; }
+          var loud = rms > Math.max(0.012, floor * 2.5);
+          if(loud){ loudRun += ms; quietFor = 0; if(loudRun > 120 && !spoke){ spoke = true; fire("partial", {text:"\u2026"}); } }
+          else { loudRun = 0; quietFor += ms; }
+        };
+        src.connect(proc); proc.connect(sink); sink.connect(ctx.destination);
+        /* stop by itself: after you pause, if you never speak, or after 30 seconds */
+        timer = setInterval(function(){
+          if(mine !== session || stopping) return;
+          if(spoke && quietFor > 1500) finish(true);
+          else if(!spoke && elapsed > 8000) finish(false);
+          else if(elapsed > 30000) finish(true);
+        }, 150);
+        fire("state", {state:"listening"});
+      }, function(err){
+        var n = err && err.name;
+        if(err && err.code === "aborted") throw err;
+        throw {code:(n === "NotAllowedError" || n === "SecurityError") ? "not_granted" : (n === "NotFoundError" ? "no_mic" : "failed"),
+               message:String((err && err.message) || n || "")};
+      });
+    },
+    stop: function(){
+      if(!stream && !stopping) return Promise.resolve();
+      return finish(true);
+    },
+    onPartial: function(f){ h.partial.push(f); },
+    onFinal:   function(f){ h.final.push(f); },
+    onState:   function(f){ h.state.push(f); }
+  };
+}
+
+/* Use the recorder on iPhones (and wherever the browser has no speech
+   engine) once a Google key is saved; otherwise the browser's own engine. */
+function mixedIn(web, recd){
+  if(!web && !recd) return null;
+  var h = {partial:[], final:[], state:[]};
+  var fire = function(k){ return function(v){ for(var i=0;i<h[k].length;i++){ try{ h[k][i](v); }catch(e){} } }; };
+  [web, recd].forEach(function(d){ if(d){ d.onPartial(fire("partial")); d.onFinal(fire("final")); d.onState(fire("state")); } });
+  var active = null;
+  var pick = function(){
+    if(recd && S.keys && S.keys.gemini && (IS_IOS || IS_ANDROID || !web || S.ears === "recorder")) return recd;
+    return web || null;
+  };
+  return {
+    start: function(){
+      active = pick();
+      if(!active) return Promise.reject({code:"needs_google_key"});
+      if(active !== lastEars){ lastEars = active; logit("mic: using " + (active === recd ? "recorder + Google" : "browser speech engine")); }
+      return active.start();
+    },
+    stop: function(){ return active ? active.stop() : Promise.resolve(); },
+    onPartial: function(f){ h.partial.push(f); },
+    onFinal:   function(f){ h.final.push(f); },
+    onState:   function(f){ h.state.push(f); }
+  };
+}
+var lastEars = null;
 
 /* prefer an Indian-English woman, then any English woman, then any English voice */
 function pickVoice(){
@@ -2105,6 +2280,12 @@ function wireDictation(d){
     d.onPartial(function(e){
       if(!e || typeof e.text !== "string") return;
       heardSomething = true;
+      /* the recorder only says "sound started": no words yet, and no timer */
+      if(e.text === "\u2026"){
+        if(!heardLogged){ heardLogged = true; logit("mic: hearing you", "(recording)"); }
+        if(!micTesting) setLive("I'm listening\u2026", true);
+        return;
+      }
       lastPartial = e.text;
       if(!heardLogged){ heardLogged = true; logit("mic: hearing you", '"' + e.text.trim().slice(0, 30) + '"'); }
       if(micTesting){ micHeard = e.text; return; }
@@ -2289,16 +2470,18 @@ function correctorName(){
   return S.provider === "gemini" ? "Google" : S.provider === "claude" ? "Claude" : "the built-in model";
 }
 
-function geminiSend(key, model, prompt, bearer){
+function geminiSend(key, model, prompt, bearer, audio){
   var h = {"content-type":"application/json"};
+  var parts = [{text:String(prompt)}];
+  if(audio) parts.push({inline_data:{mime_type:audio.mime, data:audio.data}});
   /* Google is moving from standard keys to authorization keys. The docs show
      x-goog-api-key; if that is refused we try the bearer form before giving up. */
   if(bearer) h["authorization"] = "Bearer " + key; else h["x-goog-api-key"] = key;
   return fetchJson("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
     method:"POST", headers:h,
     body:JSON.stringify({
-      contents:[{role:"user", parts:[{text:String(prompt)}]}],
-      generationConfig:{maxOutputTokens:700}
+      contents:[{role:"user", parts:parts}],
+      generationConfig:{maxOutputTokens:(audio ? 300 : 700)}
     })
   });
 }
@@ -2318,7 +2501,7 @@ function geminiCall(prompt, opts){
     if(i >= list.length)
       return Promise.reject({code:"no_model", message:"no model answered \u2014 tried " + rejected.join(", ")});
     var model = list[i];
-    return withRetry(function(){ return geminiSend(key, model, prompt, bearer); }).then(function(r){
+    return withRetry(function(){ return geminiSend(key, model, prompt, bearer, opts && opts.audio); }).then(function(r){
       if((r.status === 401 || r.status === 403) && !bearer) return attempt(i, true);
       if(r.status === 401 || r.status === 403) throw {code:"bad_key"};
       if(r.status === 429) throw {code:"rate_limited"};
@@ -2351,8 +2534,25 @@ function geminiCall(prompt, opts){
     var c = j && j.candidates && j.candidates[0];
     var parts = (c && c.content && c.content.parts) || [];
     var out = parts.map(function(p){ return p.text || ""; }).join("");
-    if(!out) throw {code:"empty_answer"};
+    if(!out && !(opts && opts.audio)) throw {code:"empty_answer"};
     return out;
+  });
+}
+
+/* the recording, written down word for word, mistakes kept */
+function geminiTranscribe(b64, mime){
+  var t0 = Date.now();
+  logit("asking Google to write down your words…");
+  return geminiCall(
+    "Transcribe this recording of an English learner, word for word, exactly as spoken. " +
+    "Keep every grammar mistake; do not correct, translate or add anything. " +
+    "Reply with only the words. If there is no speech, reply with nothing.",
+    {audio:{mime:mime, data:b64}}
+  ).then(function(t){
+    t = String(t || "").replace(/^["\s]+|["\s]+$/g, "");
+    if(/^(no speech|\(?silence\)?|\[.*\])$/i.test(t)) t = "";
+    logit("written down in " + ((Date.now() - t0)/1000).toFixed(1) + "s", t ? '"' + t.slice(0, 40) + '"' : "(no words)");
+    return t;
   });
 }
 
@@ -2424,7 +2624,7 @@ function keyBanner(){
     if(!dict) return;
     if(ready()) micBar("", ""); else keyBanner();
   });
-  dict = webSpeechIn();  usingOwnEars  = !!dict;
+  dict = mixedIn(webSpeechIn(), recorderIn());  usingOwnEars  = !!dict;
   tts  = webSpeechOut(); usingOwnVoice = !!tts;
   if(dict) wireDictation(dict);
   setOrb("idle");
