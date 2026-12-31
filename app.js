@@ -963,7 +963,8 @@ function handleTurn(text){
         c.className = "card"; c.textContent = "";
         c.appendChild(el("div","why",
           code === "no_key" ? "Add your key in Settings and I can correct this."
-          : code === "network" ? "Could not reach " + correctorName() + ". Check the connection, then try again."
+          : code === "network" ? "The connection dropped three times. Move somewhere with better signal, or switch between mobile data and Wi-Fi, then say it again."
+          : code === "timeout" ? "No answer after 25 seconds. Say it again \u2014 it usually goes through on the next try."
           : code === "no_model" ? "No model answered. Open Settings and press Test it \u2014 it will say which names were refused."
           : (code === "no_builtin" || code === "builtin_unavailable") ? "This computer cannot run the free model. Choose Google or Claude in Settings."
           : code === "builtin_failed" ? "The built-in model could not answer that. Try again."
@@ -988,7 +989,7 @@ function handleTurn(text){
    ============================================================ */
 /* A plain record of what the microphone and the engine actually did,
    so a problem can be read rather than guessed at. */
-var BUILD = "2026-12-31 h";   /* shown in Settings so the running version is never in doubt */
+var BUILD = "2026-12-31 j";   /* shown in Settings so the running version is never in doubt */
 var LOG = [];
 function logit(tag, extra){
   var t = (performance.now() / 1000).toFixed(1);
@@ -2185,10 +2186,40 @@ function nanoCall(prompt){
   });
 }
 
+/* A phone connection drops packets. One failed attempt is not an answer,
+   and a request that never returns must not hang for ever either. */
 function fetchJson(url, init){
-  return fetch(url, init).catch(function(e){
-    throw {code:"network", message:String((e && e.message) || e).slice(0, 120)};
+  var ctrl = null, timer = null;
+  try{
+    ctrl = new AbortController();
+    init = Object.assign({}, init, {signal: ctrl.signal});
+    timer = setTimeout(function(){ try{ ctrl.abort(); }catch(e){} }, 25000);
+  }catch(e){}
+  return fetch(url, init).then(function(r){
+    if(timer) clearTimeout(timer);
+    return r;
+  }, function(e){
+    if(timer) clearTimeout(timer);
+    var aborted = e && (e.name === "AbortError");
+    throw {code:aborted ? "timeout" : "network",
+           message:aborted ? "no answer after 25 seconds" : String((e && e.message) || e).slice(0, 120)};
   });
+}
+
+/* Try again on a dropped connection, twice, with a short wait between. */
+function withRetry(make, tries){
+  tries = tries || 3;
+  var attempt = function(n){
+    return make().catch(function(e){
+      var c = e && e.code;
+      if((c === "network" || c === "timeout") && n < tries){
+        logit("connection failed, retrying", "(" + n + " of " + (tries - 1) + ")");
+        return new Promise(function(go){ setTimeout(go, 700 * n); }).then(function(){ return attempt(n + 1); });
+      }
+      throw e;
+    });
+  };
+  return attempt(1);
 }
 
 function correctorName(){
@@ -2200,7 +2231,7 @@ function geminiSend(key, model, prompt, bearer){
   /* Google is moving from standard keys to authorization keys. The docs show
      x-goog-api-key; if that is refused we try the bearer form before giving up. */
   if(bearer) h["authorization"] = "Bearer " + key; else h["x-goog-api-key"] = key;
-  return fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
+  return fetchJson("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
     method:"POST", headers:h,
     body:JSON.stringify({
       contents:[{role:"user", parts:[{text:String(prompt)}]}],
@@ -2224,9 +2255,7 @@ function geminiCall(prompt, opts){
     if(i >= list.length)
       return Promise.reject({code:"no_model", message:"no model answered \u2014 tried " + rejected.join(", ")});
     var model = list[i];
-    return geminiSend(key, model, prompt, bearer).catch(function(e){
-      throw {code:"network", message:String((e && e.message) || e).slice(0, 120)};
-    }).then(function(r){
+    return withRetry(function(){ return geminiSend(key, model, prompt, bearer); }).then(function(r){
       if((r.status === 401 || r.status === 403) && !bearer) return attempt(i, true);
       if(r.status === 401 || r.status === 403) throw {code:"bad_key"};
       if(r.status === 429) throw {code:"rate_limited"};
@@ -2267,7 +2296,7 @@ function geminiCall(prompt, opts){
 function claudeCall(prompt, opts){
   var key = S.keys.claude, model = S.models.claude || PROVIDERS.claude.model;
   if(!key) return Promise.reject({code:"no_key"});
-  return fetchJson("https://api.anthropic.com/v1/messages", {
+  return withRetry(function(){ return fetchJson("https://api.anthropic.com/v1/messages", {
     method:"POST",
     headers:{
       "content-type":"application/json",
@@ -2280,7 +2309,7 @@ function claudeCall(prompt, opts){
       max_tokens:(opts && opts.max) || 900,
       messages:[{role:"user", content:String(prompt)}]
     })
-  }).then(function(r){
+  }); }).then(function(r){
     if(r.status === 401 || r.status === 403) throw {code:"bad_key"};
     if(r.status === 429) throw {code:"rate_limited"};
     if(!r.ok) return r.text().then(function(t){ throw {code:"http_" + r.status, message:String(t).slice(0,200)}; });
