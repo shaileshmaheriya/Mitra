@@ -555,6 +555,7 @@ function setWave(s){
 function micFacts(){
   var f = {engine: usingOwnEars ? "browser" : "platform", embedded: null, allowed: null, perm: "unknown", ios: IS_IOS};
   try{ f.embedded = window.top !== window.self; }catch(e){ f.embedded = true; }
+  f.hasEngine = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
   try{
     if(document.featurePolicy && document.featurePolicy.allowsFeature)
       f.allowed = document.featurePolicy.allowsFeature("microphone");
@@ -568,17 +569,30 @@ function micExplain(f, code){
   if(f.perm === "denied")
     return "The microphone was refused for this page earlier, and Chrome remembers it. "
          + "In Chrome: address bar icon \u2192 Permissions \u2192 reset, then reload this page and tap the mic again.";
+  if(f.perm === "prompt" || code === "dismissed")
+    return f.ios
+      ? "Tap the mic again and choose Allow. Safari asks twice \u2014 once for the microphone and once for speech recognition \u2014 so say yes to both."
+      : "Tap the mic again and choose Allow when the browser asks.";
+  if(!f.hasEngine)
+    return f.ios
+      ? "This browser has no speech recognition. On an iPhone, open the site in Safari rather than Chrome. If Safari also refuses, type on the Chat tab \u2014 Mitra still answers out loud."
+      : "This browser has no speech recognition. Open the site in Chrome.";
+  if(code === "no_speech")
+    return "I did not hear anything. Tap the mic and speak a little closer.";
   if(f.ios)
-    return "iPhone and iPad browsers cannot turn speech into text inside a page. Type on the Chat tab \u2014 Mitra still answers out loud.";
-  return "Chrome did not give this page the microphone" + (code ? " (" + code + ")" : "")
+    return "Safari would not start listening (" + (code || "unknown") + "). Check Settings \u2192 Safari \u2192 Microphone is set to Ask or Allow, then tap Try again.";
+  return "The browser did not give this page the microphone" + (code ? " (" + code + ")" : "")
        + ". Check no other app or tab is holding it, then tap Try again.";
 }
 function micBlocked(code){
   var f = micFacts();
   var show = function(){
-    micBar("bad", micExplain(f, code) + "  [" + f.engine + (f.allowed === false ? ", not permitted" : f.allowed === true ? ", permitted" : "") + ", " + f.perm + "]",
-      f.allowed === false || f.ios ? "Use Chat" : "Try again",
-      f.allowed === false || f.ios ? function(){ showScreen("chat"); } : function(){ micBar("", ""); startListening(); });
+    var giveUp = (f.allowed === false) || (f.ios && !f.hasEngine);
+    micBar(giveUp ? "bad" : "warn",
+      micExplain(f, code) + "  [" + f.engine + (f.hasEngine ? "" : ", no engine")
+        + (f.allowed === false ? ", not permitted" : "") + ", " + f.perm + (code ? ", " + code : "") + "]",
+      giveUp ? "Use Chat" : "Try again",
+      giveUp ? function(){ showScreen("chat"); } : function(){ micBar("", ""); startListening(); });
   };
   try{
     if(navigator.permissions && navigator.permissions.query){
@@ -970,7 +984,9 @@ function webSpeechIn(){
         try{
           rec = new SR();
           rec.lang = "en-US";
-          rec.continuous = true;
+          /* iPhones and iPads refuse continuous mode and stop at once.
+             One phrase per start works there, which suits turn-taking anyway. */
+          rec.continuous = !IS_IOS;
           rec.interimResults = true;
           rec.onstart  = function(){ fire("state", {state:"listening"}); ok(); };
           rec.onresult = function(e){
